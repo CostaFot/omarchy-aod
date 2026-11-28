@@ -18,15 +18,45 @@ Item {
   property var shell: null
 
   // --- Configuration ---------------------------------------------------
+  // Inline keys on our bar entry in shell.json, read the way Clippy reads
+  // its own: the full config where the host injects it, else the plugin
+  // facade's `barConfig` (omarchy 4.0.3+), which the shell reassigns on
+  // every config write, so these bindings follow hand edits.
+  readonly property var hostConfig: {
+    if (!shell) return null
+    if (shell.shellConfig) return shell.shellConfig
+    return shell.barConfig ? ({ bar: shell.barConfig }) : null
+  }
+  readonly property var settings: {
+    var layout = hostConfig && hostConfig.bar ? hostConfig.bar.layout : null
+    var sections = ["left", "centerBegin", "center", "centerEnd", "right"]
+    for (var s = 0; layout && s < sections.length; s++) {
+      var arr = layout[sections[s]]
+      if (!Array.isArray(arr)) continue
+      for (var i = 0; i < arr.length; i++)
+        if (arr[i] && arr[i].id === "costafot.aod") return arr[i]
+    }
+    return ({})
+  }
+  function setting(key, fallback, type) {
+    var v = settings[key]
+    return typeof v === type ? v : fallback
+  }
+
   // Backlight while on, in percent (Omarchy's DDC helper clamps to 1..100).
-  property int dimPercent: 1
+  readonly property int dimPercent: setting("dimPercent", 1, "number")
   // Restored when the brightness from before is unknown (state file lost).
-  property int fallbackPercent: 50
-  // Clock and date opacity over the black.
-  property real textOpacity: 0.35
+  readonly property int fallbackPercent: setting("fallbackPercent", 50, "number")
+  // Clock and date opacity.
+  readonly property real textOpacity: setting("textOpacity", 0.35, "number")
   // How far the clock wanders each minute, as a fraction of the screen.
-  property real driftX: 0.1
-  property real driftY: 0.18
+  readonly property real driftX: setting("driftX", 0.1, "number")
+  readonly property real driftY: setting("driftY", 0.18, "number")
+  // "black", or "wallpaper": the current Omarchy wallpaper, dimmed, behind
+  // the clock (what the iPhone's always-on display does).
+  readonly property bool wallpaperOn: setting("background", "black", "string") === "wallpaper"
+  readonly property real wallpaperOpacity: setting("wallpaperOpacity", 0.4, "number")
+  readonly property string wallpaperLink: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/current/background"
 
   // --- State ------------------------------------------------------------
   // Per monitor, keyed by connector name: { active, dimmed, saved }.
@@ -266,6 +296,23 @@ Item {
           NumberAnimation {
             duration: overlay.shown ? Style.duration(180) : Style.duration(120)
             easing.type: Easing.OutCubic
+          }
+        }
+
+        // Loaded only while shown, uncached, so each turn-on picks up the
+        // wallpaper of the moment. Decoded at screen size: stock wallpapers
+        // run to 10k px wide. A video wallpaper fails to load and leaves black.
+        Image {
+          anchors.fill: parent
+          source: overlay.shown && root.wallpaperOn ? "file://" + root.wallpaperLink : ""
+          fillMode: Image.PreserveAspectCrop
+          sourceSize: Qt.size(Math.ceil(overlay.width * overlay.screen.devicePixelRatio),
+                              Math.ceil(overlay.height * overlay.screen.devicePixelRatio))
+          asynchronous: true
+          cache: false
+          opacity: status === Image.Ready ? root.wallpaperOpacity : 0
+          Behavior on opacity {
+            NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
           }
         }
 

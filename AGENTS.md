@@ -48,6 +48,16 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   the laptop) loses its overlay but stays `dimmed`; DDC can't reach it, so the
   brightness is restored 3 s after it returns. While it is gone it stays at 1%
   for whatever else it shows.
+- Settings are inline keys on the plugin's bar entry in `shell.json`
+  (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
+  `textOpacity`, `driftX`, `driftY`), read like Clippy reads its own:
+  `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig`. A hand edit
+  does not reach the service until the shell restarts (checked 2026-11-28:
+  changing `wallpaperOpacity` live did nothing), so the README says restart.
+- `background: "wallpaper"` draws `~/.local/state/omarchy/current/background`
+  under the clock at `wallpaperOpacity`, loaded only while shown and uncached so
+  it follows wallpaper changes, decoded at screen size. A video wallpaper fails
+  to load and leaves black.
 - The clock jumps to a random spot near the centre every minute (`driftX`,
   `driftY`) to spread the glow. Minute ticks are scheduled from epoch time,
   like the shell's own `WallClock`, not `SystemClock`.
