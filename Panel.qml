@@ -1,0 +1,197 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+
+// Settings popup, opened by right-clicking the bar icon. Every control writes
+// straight to the plugin's shell.json entry through the service, and the
+// overlay follows at once, so changes show live on a monitor that is on.
+Panel {
+  id: root
+  moduleName: "costafot.aod"
+  ipcTarget: "costafot.aod"
+
+  property var anchorItem: null
+  property var hostWidget: null
+  readonly property var barIdentity: hostWidget || root
+  readonly property var svc: hostWidget ? hostWidget.svc : null
+
+  readonly property color fg: bar ? bar.foreground : Color.foreground
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  function num(key, fallback) { return svc ? svc.setting(key, fallback, "number") : fallback }
+  // Slider positions come in unsnapped (0.3976...); keep shell.json readable.
+  function tidy(value) { return typeof value === "number" ? Math.round(value * 100) / 100 : value }
+  function write(key, value) {
+    if (!svc) return
+    var change = {}
+    change[key] = tidy(value)
+    svc.setSettings(change)
+  }
+  function preview(key, value) { if (svc) svc.previewSetting(key, tidy(value)) }
+
+  readonly property bool wallpaper: svc ? svc.wallpaperOn : false
+  readonly property bool drifting: svc ? (svc.driftX > 0 || svc.driftY > 0) : false
+
+  component Label: Text {
+    textFormat: Text.PlainText
+    color: root.fg
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.body
+    elide: Text.ElideRight
+  }
+
+  component Value: Text {
+    textFormat: Text.PlainText
+    color: Qt.darker(root.fg, 1.4)
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    horizontalAlignment: Text.AlignRight
+  }
+
+  // A label with its value on one line and a slider under it.
+  component SliderRow: Column {
+    id: row
+    property string label: ""
+    property string valueText: ""
+    property string key: ""
+    property real value: 0
+    property real minimum: 0
+    property real maximum: 1
+    property real step: 0.05
+    property bool integer: false
+    width: parent ? parent.width : 0
+    spacing: Style.space(4)
+
+    Item {
+      width: parent.width
+      height: rowLabel.implicitHeight
+      Label { id: rowLabel; text: row.label; width: parent.width - rowValue.width - Style.space(8) }
+      Value { id: rowValue; anchors.right: parent.right; text: row.valueText }
+    }
+
+    PanelSlider {
+      width: parent.width
+      bar: root.bar
+      value: row.value
+      minimum: row.minimum
+      maximum: row.maximum
+      step: row.step
+      integer: row.integer
+      onMoved: function (v) { root.preview(row.key, v) }
+      onReleased: function (v) { root.write(row.key, v) }
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: root.anchorItem
+    owner: root.barIdentity
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(300))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(560))
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      clip: true
+      onCloseRequested: root.close()
+      onTabRequested: function (direction) { root.switchPanel(direction) }
+
+      Column {
+        id: content
+        width: parent.width
+        spacing: Style.space(14)
+
+        PanelSectionHeader {
+          text: strings.t("panel.title")
+          foreground: root.fg
+          fontFamily: root.fontFamily
+        }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+          Label { text: strings.t("panel.background"); width: parent.width }
+          ButtonGroup {
+            value: root.wallpaper ? "wallpaper" : "black"
+            options: [
+              { value: "black", label: strings.t("panel.black") },
+              { value: "wallpaper", label: strings.t("panel.wallpaper") }
+            ]
+            foreground: root.fg
+            fontFamily: root.fontFamily
+            onChanged: function (v) { root.write("background", v === "black" ? null : v) }
+          }
+        }
+
+        SliderRow {
+          visible: root.wallpaper
+          label: strings.t("panel.wallpaperOpacity")
+          key: "wallpaperOpacity"
+          value: root.num("wallpaperOpacity", 0.4)
+          minimum: 0.1
+          valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+        }
+
+        SliderRow {
+          label: strings.t("panel.textOpacity")
+          key: "textOpacity"
+          value: root.num("textOpacity", 0.35)
+          minimum: 0.1
+          valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+        }
+
+        SliderRow {
+          label: strings.t("panel.clockY")
+          key: "clockY"
+          value: root.num("clockY", 0.5)
+          minimum: 0.1
+          maximum: 0.9
+          valueText: Math.abs(value - 0.5) < 0.001 ? strings.t("panel.middle")
+            : value < 0.5 ? strings.t("panel.higher") : strings.t("panel.lower")
+        }
+
+        Item {
+          width: parent.width
+          height: Math.max(driftLabel.implicitHeight, driftSwitch.implicitHeight)
+          Label {
+            id: driftLabel
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - driftSwitch.width - Style.space(8)
+            text: strings.t("panel.drift")
+          }
+          ToggleSwitch {
+            id: driftSwitch
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            checked: root.drifting
+            foreground: root.fg
+            onToggled: {
+              if (!root.svc) return
+              root.svc.setSettings(root.drifting
+                ? { driftX: null, driftY: null }
+                : { driftX: 0.1, driftY: 0.18 })
+            }
+          }
+        }
+
+        SliderRow {
+          label: strings.t("panel.dimPercent")
+          key: "dimPercent"
+          value: root.num("dimPercent", 1)
+          minimum: 1
+          maximum: 100
+          step: 1
+          integer: true
+          valueText: Commons.I18n.formatNumber(Math.round(value)) + "%"
+        }
+      }
+    }
+  }
+}

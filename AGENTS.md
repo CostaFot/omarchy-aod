@@ -5,8 +5,11 @@ a phone-style always-on display: black layer, dim clock and date, backlight
 down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
-- `BarWidget.qml` — monitor icon in each bar; click toggles the monitor that
-  bar is on (`QsWindow.window.screen.name`).
+- `BarWidget.qml` — monitor icon in each bar; left click toggles the monitor
+  that bar is on (`QsWindow.window.screen.name`), right click opens the panel.
+- `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper and
+  clock brightness, clock height, drift on/off, backlight while on. IPC target
+  `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
 - Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
 
@@ -51,9 +54,14 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
   `textOpacity`, `clockX`, `clockY`, `driftX`, `driftY`), read like Clippy reads its own:
-  `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig`. A hand edit
-  does not reach the service until the shell restarts (checked 2026-11-28:
-  changing `wallpaperOpacity` live did nothing), so the README says restart.
+  `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig` (property
+  `configEntry`; `entry(name)` is the per-monitor state, don't reuse the name).
+  Writes go through `setSettings()` → `shell.updateEntryInline`, which replaces
+  the whole entry, so it refuses when the entry can't be read. Written keys sit
+  in `pendingSettings` until the host reads them back, so panel and IPC changes
+  apply at once, live on an overlay that is up (no remount). A hand edit of
+  shell.json does not reach the service until the shell restarts (checked
+  2026-11-28). The panel rounds slider values to two decimals.
 - `background: "wallpaper"` draws `~/.local/state/omarchy/current/background`
   under the clock at `wallpaperOpacity`, loaded only while shown and uncached so
   it follows wallpaper changes, decoded at screen size. A video wallpaper fails
@@ -72,4 +80,5 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 | `toggle`, `enable`, `disable` | the focused monitor |
 | `toggleMonitor <connector>` | a named monitor, e.g. `HDMI-A-1` |
 | `disableAll` | every monitor that is on |
+| `set <key> <value>`, `unset <key>` | a setting, as the panel writes it |
 | `status` | JSON: the focused monitor and the per-monitor state |

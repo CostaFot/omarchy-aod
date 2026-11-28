@@ -1,4 +1,16 @@
 {
   "tooltip.on": "Click to turn it off",
-  "tooltip.off": "Black out this monitor"
+  "tooltip.off": "Black out this monitor. Right-click for settings",
+  "panel.title": "Always-On Display",
+  "panel.background": "Background",
+  "panel.black": "Black",
+  "panel.wallpaper": "Wallpaper",
+  "panel.wallpaperOpacity": "Wallpaper",
+  "panel.textOpacity": "Clock brightness",
+  "panel.clockY": "Clock height",
+  "panel.middle": "Middle",
+  "panel.higher": "Higher",
+  "panel.lower": "Lower",
+  "panel.drift": "Move the clock every minute",
+  "panel.dimPercent": "Backlight while on"
 }

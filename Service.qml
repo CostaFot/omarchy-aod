@@ -27,7 +27,7 @@ Item {
     if (shell.shellConfig) return shell.shellConfig
     return shell.barConfig ? ({ bar: shell.barConfig }) : null
   }
-  readonly property var settings: {
+  readonly property var configEntry: {
     var layout = hostConfig && hostConfig.bar ? hostConfig.bar.layout : null
     var sections = ["left", "centerBegin", "center", "centerEnd", "right"]
     for (var s = 0; layout && s < sections.length; s++) {
@@ -36,11 +36,58 @@ Item {
       for (var i = 0; i < arr.length; i++)
         if (arr[i] && arr[i].id === "costafot.aod") return arr[i]
     }
-    return ({})
+    return null
+  }
+  // Written (or dragged) but not yet read back from the host, which can lag
+  // a write by a refresh (Clippy hit this); merged over the entry and dropped
+  // once the host agrees, so the panel's changes show at once.
+  property var pendingSettings: ({})
+  readonly property var settings: {
+    var out = ({})
+    var base = configEntry || ({})
+    for (var k in base) out[k] = base[k]
+    for (var p in pendingSettings) {
+      if (pendingSettings[p] === undefined) delete out[p]
+      else out[p] = pendingSettings[p]
+    }
+    return out
+  }
+  onConfigEntryChanged: {
+    if (!configEntry) return
+    var next = ({})
+    var dropped = false
+    for (var k in pendingSettings) {
+      var want = pendingSettings[k]
+      if (want === undefined ? configEntry[k] === undefined : configEntry[k] === want) { dropped = true; continue }
+      next[k] = want
+    }
+    if (dropped) pendingSettings = next
   }
   function setting(key, fallback, type) {
     var v = settings[key]
     return typeof v === type ? v : fallback
+  }
+  // Shows a value without writing it (a slider mid-drag).
+  function previewSetting(key, value) {
+    var next = Object.assign({}, pendingSettings)
+    next[key] = value
+    pendingSettings = next
+  }
+  // Writes keys to our shell.json entry; null removes one (back to default).
+  // The host replaces the entry with what it is handed, so an entry we can't
+  // read is never written: every key we didn't see would be lost.
+  function setSettings(changes) {
+    if (!shell || typeof shell.updateEntryInline !== "function" || !configEntry) return false
+    var next = { id: "costafot.aod" }
+    for (var k in settings) if (k !== "id") next[k] = settings[k]
+    var pending = Object.assign({}, pendingSettings)
+    for (var c in changes) {
+      if (changes[c] === null || changes[c] === undefined) { delete next[c]; pending[c] = undefined }
+      else { next[c] = changes[c]; pending[c] = changes[c] }
+    }
+    pendingSettings = pending
+    shell.updateEntryInline("costafot.aod", next)
+    return true
   }
 
   // Backlight while on, in percent (Omarchy's DDC helper clamps to 1..100).
@@ -363,7 +410,25 @@ Item {
     target: "aod"
 
     function status(): string {
-      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors })
+      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings })
+    }
+    // The settings the panel edits, by shell.json key: `set textOpacity 0.5`,
+    // `set background wallpaper`; `unset` puts the default back.
+    function set(key: string, value: string): string {
+      var keys = ["background", "wallpaperOpacity", "textOpacity", "clockX", "clockY",
+                  "driftX", "driftY", "dimPercent", "fallbackPercent"]
+      if (keys.indexOf(key) < 0) return "unknown key; one of: " + keys.join(", ")
+      var v = key === "background" ? value : Number(value)
+      if (key === "background" && v !== "black" && v !== "wallpaper") return "background is black or wallpaper"
+      if (key !== "background" && !isFinite(v)) return key + " takes a number"
+      var change = {}
+      change[key] = v
+      return root.setSettings(change) ? key + " = " + value : "can't write shell.json"
+    }
+    function unset(key: string): string {
+      var change = {}
+      change[key] = null
+      return root.setSettings(change) ? key + " back to default" : "can't write shell.json"
     }
     // The focused monitor.
     function toggle(): string { return root.toggle("") ? "on" : "off" }
