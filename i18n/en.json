@@ -1,4 +1,4 @@
 {
-  "tooltip.on": "Always-on display is on. Click, press Esc, or double-click the screen to turn it off",
-  "tooltip.off": "Turn this monitor into an always-on display"
+  "tooltip.on": "Click to turn it off",
+  "tooltip.off": "Black out this monitor"
 }

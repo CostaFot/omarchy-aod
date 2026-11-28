@@ -1,51 +1,47 @@
-# Always-On Display for Omarchy
+# Always-On Display
 
-<img src="preview.png" width="360" alt="the second monitor black, with a dim clock and the date">
+<img src="preview.png" width="360" alt="a black monitor with a dim clock and the date">
 
-Turns a monitor into an always-on display, like the one on a phone. Black screen, a dim clock and the date, backlight turned down. Toggle it off and everything is back where you left it.
+An [Omarchy](https://omarchy.org) shell plugin that blacks out a monitor, leaves a dim clock and the date on it like a phone's always-on display, and drops its backlight to 1%. Off puts the picture and the brightness back.
 
-Made for the monitor on the side with YouTube on it, for when it stops being on the side and starts being the thing you're watching.
+Sound keeps playing.
+
+## Install
 
 ```bash
 omarchy plugin add https://github.com/CostaFot/omarchy-aod --enable
 ```
 
-## Using it
+A monitor icon appears in every bar. Click it and that bar's monitor goes dark. Esc on the focused screen or a double-click brings it back. Single clicks on the black do nothing, and it stays on through a reboot.
 
-* Click the monitor icon in the bar and the monitor that bar is on goes dark. Every monitor gets its own, and more than one can be on at once
-* Press Esc while that screen has focus, or double-click it, to turn it off. Single clicks do nothing, so nothing underneath gets clicked by accident
-* The cursor hides while it's over the black
-* It stays on through a shell restart or a reboot, until you turn it off
+Remove with `omarchy plugin remove costafot.aod`.
 
-For a keybind that toggles the focused monitor, add this to `~/.config/hypr/bindings.lua`:
+To toggle the focused monitor from a key, in `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + ALT + D", "Always-on display (focused monitor)", "omarchy-shell aod toggle")
+o.bind("SUPER + ALT + D", "Always-on display", "omarchy-shell aod toggle")
 ```
 
 ## CLI
 
 ```bash
-omarchy-shell aod toggle                    # the focused monitor, same for enable / disable
-omarchy-shell aod toggleMonitor HDMI-A-1    # a named one
+omarchy-shell aod toggle                   # focused monitor, also: enable / disable
+omarchy-shell aod toggleMonitor HDMI-A-1   # a named monitor
 omarchy-shell aod disableAll
 omarchy-shell aod status
 ```
 
 ## Configuration
 
-Properties at the top of `Service.qml`:
+Properties at the top of `Service.qml` (restart the shell to apply, `omarchy-restart-shell`):
 
-| Property | Default | What it does |
-|---|---|---|
-| `dimPercent` | `1` | backlight while it's on |
-| `fallbackPercent` | `50` | brightness to go back to if the old one got lost |
-| `textOpacity` | `0.35` | how bright the clock and date are |
-| `driftX`, `driftY` | `0.1`, `0.18` | how far the clock moves every minute, so it doesn't sit on the same pixels for hours |
+- `dimPercent` — backlight while on (1).
+- `fallbackPercent` — brightness to restore if the old value got lost (50).
+- `textOpacity` — clock and date opacity (0.35).
+- `driftX`, `driftY` — how far the clock moves every minute (0.1, 0.18).
 
 ## Limitations
 
-* Sound keeps playing, only the picture goes. Pause the video yourself if you want quiet too
-* The backlight part needs a monitor that does DDC/CI. Without it you still get the black screen, it just glows a bit on IPS panels
-* 1% is as low as Omarchy's brightness helper goes
-* If the monitor gets switched to another input while it's on, it stays dimmed there until it's back on this machine
+- The backlight needs DDC/CI. Without it the screen still goes black, but an IPS panel glows.
+- 1% is as low as Omarchy's brightness helper goes.
+- A monitor switched to another input while it's on stays at 1% until it comes back.

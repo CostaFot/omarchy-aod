@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "CostaFot",
   "license": "MIT",
-  "description": "Turns a second monitor into a phone-style always-on display: black screen, dim clock and date, backlight down. Toggle from the bar or a keybind; off puts the picture and the brightness back.",
+  "description": "Blacks out a monitor with a dim clock and the date, like a phone's always-on display, and drops its backlight to 1%.",
   "kinds": [
     "service",
     "bar-widget"
@@ -17,7 +17,7 @@
   },
   "barWidget": {
     "displayName": "Always-On Display",
-    "description": "Toggle the second monitor's always-on display",
+    "description": "Black out this monitor",
     "category": "Display",
     "allowMultiple": false,
     "defaultSection": "right"
