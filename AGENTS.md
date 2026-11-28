@@ -1,11 +1,12 @@
 # Always-On Display — technical notes
 
-Omarchy shell plugin (Quickshell/QML), id `costafot.aod`. Turns the second
-monitor (the Asus XG27ACSR on `HDMI-A-1`) into a phone-style always-on
-display: black layer, dim clock and date, backlight down over DDC/CI.
+Omarchy shell plugin (Quickshell/QML), id `costafot.aod`. Turns a monitor into
+a phone-style always-on display: black layer, dim clock and date, backlight
+down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
-- `BarWidget.qml` — monitor icon in the bar, highlighted while on; click toggles.
+- `BarWidget.qml` — monitor icon in each bar; click toggles the monitor that
+  bar is on (`QsWindow.window.screen.name`).
 - `i18n/en.json` — tooltip strings.
 - Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
 
@@ -14,37 +15,50 @@ display: black layer, dim clock and date, backlight down over DDC/CI.
 A symlink, `~/.config/omarchy/plugins/costafot.aod` → this repo, enabled in
 `bar.layout.right` of `~/.config/omarchy/shell.json` before `omarchy.monitor`.
 Keybind `SUPER + ALT + D` in `~/.config/hypr/bindings.lua` runs
-`omarchy-shell aod toggle`. Symlinked plugins don't hot-reload reliably on this
-box: after editing QML, `omarchy-restart-shell`.
+`omarchy-shell aod toggle` (the focused monitor). Symlinked plugins don't
+hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 
 ## How it works
 
-- The overlay is one `PanelWindow` on the `WlrLayer.Overlay` layer, on the
-  screen whose `name` equals `monitorName`. It takes pointer input so clicks
-  never reach the hidden windows, hides the cursor over it, and turns off on
-  double-click. No keyboard focus: keys still go to whatever was focused.
+- State is per monitor, keyed by connector: `{ active, dimmed, saved }`
+  (overlay up, backlight last asked to go down, percent to restore). Several
+  monitors can be on at once.
+- One `PanelWindow` per screen (`Variants` over `Quickshell.screens`) on the
+  `WlrLayer.Overlay` layer, mapped only while that monitor is active. It takes
+  pointer input so clicks never reach the hidden windows, hides the cursor,
+  and turns off on double-click.
+- Esc turns it off while its monitor has focus. The layer asks for
+  `WlrKeyboardFocus.Exclusive` only while `Hyprland.focusedMonitor` is its
+  monitor, `None` otherwise, so typing on the other monitors is untouched.
+  Super keybinds still work over it (Hyprland handles them first).
 - Audio is untouched by design (Costa wants YouTube to keep playing).
-  Silence (`salted.silence`) counts the Asus workspace as active either way,
-  so it doesn't mute it.
+  Silence (`salted.silence`) counts every monitor's active workspace as
+  focused, so it doesn't mute what's underneath.
 - Backlight goes through Omarchy's `omarchy-brightness-display-ddc <connector>
-  [N%]` (bus detection and caching are its job). On: read the current percent,
-  save it, set `dimPercent` (1, the helper's floor). Off: restore the saved
-  value, or `fallbackPercent` (50) when it is unknown. Each DDC call takes
-  about a second. `ddcTarget` remembers the last state asked for, so a failed
-  call is not retried in a loop; every toggle sets it again.
-- State (`active`, `savedBrightness`) lives in
-  `~/.local/state/costafot-aod.json`. The monitor keeps its own brightness
-  through a shell restart or a reboot, so on load the overlay comes back if it
-  was on, with the value to restore.
+  [N%]` (bus detection and caching are its job), one call at a time, about a
+  second each. On: read the current percent, save it, set `dimPercent` (1, the
+  helper's floor). Off: restore the saved value, or `fallbackPercent` (50) when
+  it is unknown. `reconcileBacklight()` takes the first present monitor whose
+  `dimmed` differs from `active`, sets `dimmed` before the call so a failure is
+  not retried in a loop, and looks again when the call exits.
+- State lives in `~/.local/state/costafot-aod.json`. Monitors keep their own
+  brightness through a shell restart or a reboot, so on load the overlays come
+  back with the values to restore.
+- A monitor that disappears (unplugged, or the HDMI switch moves the Asus to
+  the laptop) loses its overlay but stays `dimmed`; DDC can't reach it, so the
+  brightness is restored 3 s after it returns. While it is gone it stays at 1%
+  for whatever else it shows.
 - The clock jumps to a random spot near the centre every minute (`driftX`,
   `driftY`) to spread the glow. Minute ticks are scheduled from epoch time,
   like the shell's own `WallClock`, not `SystemClock`.
-- If the monitor disappears (unplugged, or the HDMI switch moves it to the
-  laptop) the mode turns off; DDC can't reach it then, so the brightness is
-  restored 3 s after it comes back. While it is gone the Asus stays at 1% for
-  whatever else it shows.
 
 ## IPC
 
-`omarchy-shell aod status|enable|disable|toggle`. `status` is JSON:
-`active`, `monitor`, `available`, `savedBrightness`.
+`omarchy-shell aod <cmd>`:
+
+| Command | Acts on |
+|---|---|
+| `toggle`, `enable`, `disable` | the focused monitor |
+| `toggleMonitor <connector>` | a named monitor, e.g. `HDMI-A-1` |
+| `disableAll` | every monitor that is on |
+| `status` | JSON: the focused monitor and the per-monitor state |

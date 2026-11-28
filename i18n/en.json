@@ -1,5 +1,4 @@
 {
-  "tooltip.on": "Always-on display is on. Click or double-click the screen to turn it off",
-  "tooltip.off": "Turn %1 into an always-on display",
-  "tooltip.unavailable": "%1 is not connected"
+  "tooltip.on": "Always-on display is on. Click, press Esc, or double-click the screen to turn it off",
+  "tooltip.off": "Turn this monitor into an always-on display"
 }

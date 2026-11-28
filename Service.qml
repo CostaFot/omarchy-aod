@@ -1,21 +1,23 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 
-// Always-on display for a second monitor. On demand it covers one screen with
-// a black layer showing a dim clock and date, and turns that monitor's
+// Always-on display for any monitor. On demand it covers a screen with a
+// black layer showing a dim clock and date, and turns that monitor's
 // backlight down over DDC/CI. Off removes the layer and puts the brightness
 // back. Whatever plays underneath keeps playing; only the picture goes.
+//
+// The bar icon acts on the monitor its bar is on; IPC without a monitor
+// name (the keybind) acts on the focused one. Several can be on at once.
 Item {
   id: root
 
   property var shell: null
 
   // --- Configuration ---------------------------------------------------
-  // Hyprland connector of the monitor to cover.
-  property string monitorName: "HDMI-A-1"
   // Backlight while on, in percent (Omarchy's DDC helper clamps to 1..100).
   property int dimPercent: 1
   // Restored when the brightness from before is unknown (state file lost).
@@ -27,68 +29,114 @@ Item {
   property real driftY: 0.18
 
   // --- State ------------------------------------------------------------
-  property bool active: false
-  // Brightness (percent) to restore on off; -1 = unknown.
-  property int savedBrightness: -1
-  // Last state the backlight was asked to follow, so a failed DDC call is
-  // not retried in a loop. Reset by every toggle.
-  property var ddcTarget: null
+  // Per monitor, keyed by connector name: { active, dimmed, saved }.
+  //   active  the overlay is up
+  //   dimmed  the backlight was last asked to go down; DDC follows `active`
+  //           whenever the two differ, and a failed call is not retried
+  //   saved   brightness percent to restore, -1 = unknown
+  // Reassigned on every change so bindings see it.
+  property var monitors: ({})
   property bool loaded: false
 
   readonly property string statePath: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/costafot-aod.json"
 
-  readonly property var targetScreen: {
+  readonly property bool anyActive: {
+    for (var name in monitors)
+      if (monitors[name].active) return true
+    return false
+  }
+
+  function entry(name) {
+    var e = monitors[name]
+    return e ? e : { active: false, dimmed: false, saved: -1 }
+  }
+
+  function isActive(name) {
+    var e = monitors[name]
+    return !!(e && e.active)
+  }
+
+  function update(name, patch) {
+    var next = Object.assign({}, monitors)
+    var e = Object.assign({}, entry(name), patch)
+    if (!e.active && !e.dimmed && e.saved < 0) delete next[name]
+    else next[name] = e
+    monitors = next
+  }
+
+  function present(name) {
     var screens = Quickshell.screens
     for (var i = 0; i < screens.length; i++)
-      if (screens[i].name === root.monitorName) return screens[i]
-    return null
+      if (screens[i].name === name) return true
+    return false
   }
-  readonly property bool available: targetScreen !== null
 
-  function setActive(value) {
-    if (value && !available) return false
-    if (active === value) return active
-    active = value
+  function focusedName() {
+    return Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
+  }
+
+  function setActive(name, value) {
+    if (!name || (value && !present(name))) return false
+    if (isActive(name) === value) return value
+    update(name, { active: value })
     persist()
     reconcileBacklight()
-    return active
+    return value
   }
 
-  function toggle() { return setActive(!active) }
+  // No name: the focused monitor.
+  function toggle(name) {
+    var target = name || focusedName()
+    return setActive(target, !isActive(target))
+  }
+
+  function disableAll() {
+    for (var name in monitors)
+      if (monitors[name].active) setActive(name, false)
+  }
 
   function persist() {
     if (!loaded) return
-    stateFile.setText(JSON.stringify({ active: root.active, savedBrightness: root.savedBrightness }) + "\n")
+    stateFile.setText(JSON.stringify({ monitors: root.monitors }) + "\n")
   }
 
   // --- Backlight ---------------------------------------------------------
+  // One DDC call at a time, each about a second: take the first present
+  // monitor whose backlight doesn't match its overlay, then look again.
   function reconcileBacklight() {
-    if (!loaded || ddc.running || ddcTarget === active) return
-    ddcTarget = active
-    if (active) {
-      ddc.mode = "dim"
-      ddc.command = ["bash", "-c",
-        'b=$(omarchy-brightness-display-ddc "$1") || exit 1; echo "$b"; omarchy-brightness-display-ddc "$1" "$2%" >/dev/null',
-        "aod", monitorName, String(dimPercent)]
-    } else {
-      var target = savedBrightness > dimPercent ? savedBrightness : fallbackPercent
-      ddc.mode = "restore"
-      ddc.command = ["omarchy-brightness-display-ddc", monitorName, target + "%"]
+    if (!loaded || ddc.running) return
+    for (var name in monitors) {
+      var e = monitors[name]
+      if (e.dimmed === e.active || !present(name)) continue
+      update(name, { dimmed: e.active })
+      ddc.monitor = name
+      if (e.active) {
+        ddc.mode = "dim"
+        ddc.command = ["bash", "-c",
+          'b=$(omarchy-brightness-display-ddc "$1") || exit 1; echo "$b"; omarchy-brightness-display-ddc "$1" "$2%" >/dev/null',
+          "aod", name, String(dimPercent)]
+      } else {
+        var target = e.saved > dimPercent ? e.saved : fallbackPercent
+        ddc.mode = "restore"
+        ddc.command = ["omarchy-brightness-display-ddc", name, target + "%"]
+      }
+      ddc.running = true
+      return
     }
-    ddc.running = true
   }
 
   Process {
     id: ddc
     property string mode: ""
+    property string monitor: ""
     stdout: StdioCollector { id: ddcOut }
     onExited: function (code) {
       if (mode === "dim" && code === 0) {
         var before = parseInt(ddcOut.text.trim().split("\n")[0])
         // Already dim (a state file lost mid-session): keep the old value.
-        if (before > root.dimPercent) root.savedBrightness = before
+        if (before > root.dimPercent) root.update(monitor, { saved: before })
       } else if (mode === "restore" && code === 0) {
-        root.savedBrightness = -1
+        root.update(monitor, { saved: -1 })
       }
       mode = ""
       root.persist()
@@ -96,7 +144,32 @@ Item {
     }
   }
 
-  // State survives a shell restart and a reboot: the monitor keeps its own
+  // A monitor that goes away (unplugged, or switched to another input) drops
+  // its overlay but stays marked dimmed: DDC can't reach it while it's gone,
+  // so its brightness is put back a few seconds after it returns.
+  function screensChanged() {
+    if (!loaded) return
+    var changed = false
+    for (var name in monitors) {
+      if (monitors[name].active && !present(name)) {
+        update(name, { active: false })
+        changed = true
+      }
+    }
+    if (changed) persist()
+    settleTimer.restart()
+  }
+  Connections {
+    target: Quickshell
+    function onScreensChanged() { root.screensChanged() }
+  }
+  Timer {
+    id: settleTimer
+    interval: 3000
+    onTriggered: root.reconcileBacklight()
+  }
+
+  // State survives a shell restart and a reboot: monitors keep their own
   // brightness, so after either the backlight is still down and the overlay
   // has to come back with the value to restore.
   FileView {
@@ -105,19 +178,28 @@ Item {
     atomicWrites: true
     printErrors: false
     onLoaded: {
-      // Only the first load: our own writes must not reset ddcTarget.
+      // Only the first load: our own writes must not be read back.
       if (root.loaded) return
       try {
         var s = JSON.parse(text())
-        root.savedBrightness = typeof s.savedBrightness === "number" ? s.savedBrightness : -1
-        root.active = s.active === true
-      } catch (e) {}
-      root.ddcTarget = root.active
+        var next = {}
+        if (s && s.monitors && typeof s.monitors === "object") {
+          for (var name in s.monitors) {
+            var e = s.monitors[name]
+            next[name] = {
+              active: e.active === true,
+              dimmed: e.dimmed === true,
+              saved: typeof e.saved === "number" ? e.saved : -1
+            }
+          }
+        }
+        root.monitors = next
+      } catch (err) {}
       root.loaded = true
+      root.screensChanged()
     }
     onLoadFailed: {
       if (root.loaded) return
-      root.ddcTarget = false
       root.loaded = true
     }
   }
@@ -132,7 +214,7 @@ Item {
     minuteTick.interval = 60000 - (Date.now() % 60000) + 50
     minuteTick.restart()
   }
-  onActiveChanged: if (active) tick(); else minuteTick.stop()
+  onAnyActiveChanged: if (anyActive) tick(); else minuteTick.stop()
   Timer {
     id: minuteTick
     repeat: false
@@ -147,83 +229,81 @@ Item {
     offsetY = (Math.random() * 2 - 1) * driftY
   }
 
-  PanelWindow {
-    id: overlay
+  Variants {
+    model: Quickshell.screens
 
-    screen: root.targetScreen
-    visible: root.targetScreen !== null && (root.active || veil.opacity > 0)
-    anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
+    PanelWindow {
+      id: overlay
+      required property var modelData
+      readonly property bool shown: root.isActive(modelData.name)
+      readonly property bool focusedHere: !!Hyprland.focusedMonitor && Hyprland.focusedMonitor.name === modelData.name
 
-    WlrLayershell.namespace: "costafot-aod"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      screen: modelData
+      visible: shown || veil.opacity > 0
+      anchors { top: true; bottom: true; left: true; right: true }
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
 
-    Rectangle {
-      id: veil
-      anchors.fill: parent
-      color: "black"
-      opacity: root.active ? 1 : 0
-      Behavior on opacity {
-        NumberAnimation {
-          duration: root.active ? Style.duration(180) : Style.duration(120)
-          easing.type: Easing.OutCubic
-        }
-      }
+      WlrLayershell.namespace: "costafot-aod"
+      WlrLayershell.layer: WlrLayer.Overlay
+      // The keyboard only while this monitor has focus (the cursor is on it),
+      // for Esc; otherwise typing goes to the windows on the other monitors.
+      WlrLayershell.keyboardFocus: shown && focusedHere ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-      Column {
-        id: face
-        spacing: Math.round(overlay.width * 0.01)
-        opacity: root.textOpacity
-        x: (overlay.width - width) / 2 + root.offsetX * overlay.width
-        y: (overlay.height - height) / 2 + root.offsetY * overlay.height
-
-        Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          textFormat: Text.PlainText
-          color: Color.foreground
-          font.family: Style.fontFamily
-          font.weight: Font.Light
-          font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.2)
-          text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH:mm")
-        }
-
-        Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          textFormat: Text.PlainText
-          color: Color.foreground
-          font.family: Style.fontFamily
-          font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
-          text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
-        }
-      }
-
-      // Swallows clicks so nothing underneath is touched by accident; the
-      // cursor hides while it is over the black. Double-click turns it off.
-      MouseArea {
+      Rectangle {
+        id: veil
         anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.BlankCursor
-        onDoubleClicked: root.setActive(false)
-      }
-    }
-  }
+        color: "black"
+        opacity: overlay.shown ? 1 : 0
+        focus: true
+        Keys.onPressed: function (event) {
+          if (event.key === Qt.Key_Escape) {
+            root.setActive(overlay.modelData.name, false)
+            event.accepted = true
+          }
+        }
+        Behavior on opacity {
+          NumberAnimation {
+            duration: overlay.shown ? Style.duration(180) : Style.duration(120)
+            easing.type: Easing.OutCubic
+          }
+        }
 
-  // Monitor unplugged or switched to another input: drop the mode, and put
-  // the brightness back once it returns (DDC can't reach it while it's gone).
-  onAvailableChanged: {
-    if (!loaded) return
-    if (!available && active) setActive(false)
-    else if (available && !active && savedBrightness > dimPercent) restoreRetry.restart()
-  }
-  Timer {
-    id: restoreRetry
-    interval: 3000
-    onTriggered: {
-      if (root.active || root.savedBrightness <= root.dimPercent) return
-      root.ddcTarget = null
-      root.reconcileBacklight()
+        Column {
+          spacing: Math.round(overlay.width * 0.01)
+          opacity: root.textOpacity
+          x: (overlay.width - width) / 2 + root.offsetX * overlay.width
+          y: (overlay.height - height) / 2 + root.offsetY * overlay.height
+
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
+            color: Color.foreground
+            font.family: Style.fontFamily
+            font.weight: Font.Light
+            font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.2)
+            text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH:mm")
+          }
+
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            textFormat: Text.PlainText
+            color: Color.foreground
+            font.family: Style.fontFamily
+            font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
+            text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
+          }
+        }
+
+        // Swallows clicks so nothing underneath is touched by accident; the
+        // cursor hides while it is over the black. Double-click turns it off.
+        MouseArea {
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.BlankCursor
+          onDoubleClicked: root.setActive(overlay.modelData.name, false)
+        }
+      }
     }
   }
 
@@ -231,15 +311,14 @@ Item {
     target: "aod"
 
     function status(): string {
-      return JSON.stringify({
-        active: root.active,
-        monitor: root.monitorName,
-        available: root.available,
-        savedBrightness: root.savedBrightness
-      })
+      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors })
     }
-    function enable(): string { return root.setActive(true) ? "on" : "unavailable" }
-    function disable(): string { root.setActive(false); return "off" }
-    function toggle(): string { return root.toggle() ? "on" : "off" }
+    // The focused monitor.
+    function toggle(): string { return root.toggle("") ? "on" : "off" }
+    function enable(): string { return root.setActive(root.focusedName(), true) ? "on" : "unavailable" }
+    function disable(): string { root.setActive(root.focusedName(), false); return "off" }
+    // A named monitor (connector, e.g. HDMI-A-1).
+    function toggleMonitor(name: string): string { return root.toggle(name) ? "on" : "off" }
+    function disableAll(): string { root.disableAll(); return "off" }
   }
 }
