@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "costafot.aod",
+  "name": "Always-On Display",
+  "version": "0.1.0",
+  "author": "CostaFot",
+  "license": "MIT",
+  "description": "Turns a second monitor into a phone-style always-on display: black screen, dim clock and date, backlight down. Toggle from the bar or a keybind; off puts the picture and the brightness back.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Always-On Display",
+    "description": "Toggle the second monitor's always-on display",
+    "category": "Display",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
