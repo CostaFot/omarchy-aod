@@ -36,6 +36,13 @@ Panel {
   readonly property bool wallpaper: svc ? svc.wallpaperOn : false
   readonly property string nightMode: svc ? svc.nightMode : "off"
   readonly property bool drifting: svc ? (svc.driftX > 0 || svc.driftY > 0) : false
+  readonly property bool nowPlaying: svc ? svc.nowPlayingOn : false
+  readonly property bool soundWave: svc ? svc.soundWaveOn : false
+  readonly property string waveStyle: svc ? svc.waveStyle : "bars"
+  readonly property bool hasPeaks: waveStyle === "bars" || waveStyle === "dots" || waveStyle === "fill"
+  // Now playing's and the wave's options, unfolded; folded at shell start.
+  property bool nowPlayingOpen: false
+  property bool waveOpen: false
 
   component Label: Text {
     textFormat: Text.PlainText
@@ -87,20 +94,50 @@ Panel {
     }
   }
 
-  // A label with a switch on the right; flipping it writes `key` as true,
-  // or removes it (back to the default, off).
+  // A label with a switch on the right; flipping it writes `key` away from
+  // its default (off unless `defaultOn`), or removes it to go back. With
+  // `expandable`, a chevron by the switch, and a click on the label or the
+  // chevron unfolds the options under it (only while the switch is on).
   component ToggleRow: Item {
     id: toggleRow
     property string label: ""
     property string key: ""
     property bool checked: false
+    property bool defaultOn: false
+    property bool expandable: false
+    property bool expanded: false
+    readonly property bool canExpand: expandable && checked
+    signal expandClicked()
     width: parent ? parent.width : 0
     height: Math.max(toggleLabel.implicitHeight, toggleSwitch.implicitHeight)
     Label {
       id: toggleLabel
       anchors.verticalCenter: parent.verticalCenter
-      width: parent.width - toggleSwitch.width - Style.space(8)
+      width: parent.width - toggleSwitch.width - (toggleRow.canExpand ? chevron.width + Style.space(8) : 0) - Style.space(8)
       text: toggleRow.label
+    }
+    Text {
+      id: chevron
+      visible: toggleRow.canExpand
+      anchors.right: toggleSwitch.left
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      color: Qt.darker(root.fg, 1.4)
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      text: ""
+      rotation: toggleRow.expanded ? 90 : 0
+      Behavior on rotation { NumberAnimation { duration: Style.duration(120) } }
+    }
+    MouseArea {
+      visible: toggleRow.canExpand
+      anchors.left: parent.left
+      anchors.right: toggleSwitch.left
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      cursorShape: Qt.PointingHandCursor
+      onClicked: toggleRow.expandClicked()
     }
     ToggleSwitch {
       id: toggleSwitch
@@ -108,7 +145,7 @@ Panel {
       anchors.verticalCenter: parent.verticalCenter
       checked: toggleRow.checked
       foreground: root.fg
-      onToggled: root.write(toggleRow.key, toggleRow.checked ? null : true)
+      onToggled: root.write(toggleRow.key, toggleRow.checked === toggleRow.defaultOn ? !toggleRow.checked : null)
     }
   }
 
@@ -119,8 +156,9 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(300))
-    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(820))
+    // Wide enough for the five wave styles on one row.
+    contentWidth: panel.fittedContentWidth(Style.space(340))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(1200))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -271,16 +309,142 @@ Panel {
             }
           }
 
+          // Good as they come; the options stay folded until the row is clicked.
           ToggleRow {
             label: strings.t("panel.nowPlaying")
             key: "nowPlaying"
             checked: root.svc ? root.svc.nowPlayingOn : false
+            expandable: true
+            expanded: root.nowPlayingOpen
+            onExpandClicked: root.nowPlayingOpen = !root.nowPlayingOpen
+          }
+
+          ToggleRow {
+            visible: root.nowPlaying && root.nowPlayingOpen
+            label: strings.t("panel.trackTime")
+            key: "trackTime"
+            defaultOn: true
+            checked: root.svc ? root.svc.trackTimeOn : true
+          }
+
+          ToggleRow {
+            visible: root.nowPlaying && root.nowPlayingOpen
+            label: strings.t("panel.trackInfo")
+            key: "trackInfo"
+            checked: root.svc ? root.svc.trackInfoOn : false
           }
 
           ToggleRow {
             label: strings.t("panel.soundWave")
             key: "soundWave"
             checked: root.svc ? root.svc.soundWaveOn : false
+            expandable: true
+            expanded: root.waveOpen
+            onExpandClicked: root.waveOpen = !root.waveOpen
+          }
+
+          Column {
+            visible: root.soundWave && root.waveOpen
+            width: parent.width
+            spacing: Style.space(6)
+            Label { text: strings.t("panel.waveStyle"); width: parent.width }
+            ButtonGroup {
+              value: root.waveStyle
+              options: [
+                { value: "bars", label: strings.t("panel.styleBars") },
+                { value: "dots", label: strings.t("panel.styleDots") },
+                { value: "fill", label: strings.t("panel.styleFill") },
+                { value: "scope", label: strings.t("panel.styleScope") },
+                { value: "wave", label: strings.t("panel.styleWave") }
+              ]
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              onChanged: function (v) { root.write("waveStyle", v === "bars" ? null : v) }
+            }
+          }
+
+          Column {
+            visible: root.soundWave && root.waveOpen
+            width: parent.width
+            spacing: Style.space(6)
+            Label { text: strings.t("panel.waveColor"); width: parent.width }
+            ButtonGroup {
+              value: root.svc ? root.svc.waveColor : "ramp"
+              options: [
+                { value: "ramp", label: strings.t("panel.colorRamp") },
+                { value: "text", label: strings.t("panel.colorText") },
+                { value: "accent", label: strings.t("panel.colorAccent") }
+              ]
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              onChanged: function (v) { root.write("waveColor", v === "ramp" ? null : v) }
+            }
+          }
+
+          // Caps, the bar count and smoothing don't apply to every look;
+          // greyed out there rather than gone, so switching looks doesn't
+          // make the list jump.
+          ToggleRow {
+            visible: root.soundWave && root.waveOpen
+            enabled: root.hasPeaks
+            opacity: enabled ? 1 : 0.4
+            label: strings.t("panel.wavePeaks")
+            key: "wavePeaks"
+            defaultOn: true
+            checked: root.svc ? root.svc.wavePeaksOn : true
+          }
+
+          SliderRow {
+            visible: root.soundWave && root.waveOpen
+            enabled: root.hasPeaks && root.svc && root.svc.wavePeaksOn
+            opacity: enabled ? 1 : 0.4
+            label: strings.t("panel.waveFalloff")
+            key: "waveFalloff"
+            value: root.num("waveFalloff", 1)
+            minimum: 0.25
+            maximum: 3
+            step: 0.25
+            valueText: Commons.I18n.formatNumber(Math.round(value * 100) / 100) + "×"
+          }
+
+          SliderRow {
+            visible: root.soundWave && root.waveOpen
+            enabled: root.waveStyle !== "scope"
+            opacity: enabled ? 1 : 0.4
+            label: strings.t("panel.waveBars")
+            key: "waveBars"
+            value: root.num("waveBars", 48)
+            minimum: 16
+            maximum: 96
+            step: 8
+            integer: true
+            valueText: Commons.I18n.formatNumber(Math.round(value))
+          }
+
+          SliderRow {
+            visible: root.soundWave && root.waveOpen
+            label: strings.t("panel.waveHeight")
+            key: "waveHeight"
+            value: root.num("waveHeight", 1)
+            minimum: 0.5
+            maximum: 3
+            step: 0.1
+            valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+          }
+
+          // cava's noise_reduction; nothing to smooth without cava or in the scope.
+          SliderRow {
+            visible: root.soundWave && root.waveOpen
+            enabled: root.waveStyle !== "scope" && root.svc && root.svc.cavaFound
+            opacity: enabled ? 1 : 0.4
+            label: strings.t("panel.waveSmoothing")
+            key: "waveSmoothing"
+            value: root.num("waveSmoothing", 77)
+            minimum: 0
+            maximum: 100
+            step: 1
+            integer: true
+            valueText: Commons.I18n.formatNumber(Math.round(value)) + "%"
           }
 
           ToggleRow {

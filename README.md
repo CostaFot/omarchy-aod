@@ -36,7 +36,7 @@ omarchy-shell aod status
 
 ## Configuration
 
-The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand edits there need a shell restart (`omarchy-restart-shell`).
+The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand edits there need a shell restart (`omarchy-restart-shell`). Now playing and the sound wave keep their options folded: click their row in the panel.
 
 - `background` — `black` or `wallpaper` (black).
 - `wallpaperOpacity` — how much of the wallpaper shows (0.4).
@@ -48,7 +48,16 @@ The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand e
 - `clockX`, `clockY` — clock position, 0 to 1 across and down (0.5, 0.5).
 - `driftX`, `driftY` — how far the clock jumps every minute (0, 0).
 - `nowPlaying` — cover, title and artist of what's playing (false).
-- `soundWave` — bars that move with the sound (false). Real spectrum with `cava` installed, overall loudness without.
+- `trackTime` — elapsed and total time under it, with a progress bar (true).
+- `trackInfo` — sample rate and channels of the stream (false).
+- `soundWave` — a spectrum analyser that moves with the sound (false). Real spectrum with `cava` installed, overall loudness without.
+- `waveStyle` — `bars`, `dots`, `fill`, `scope` (the waveform) or `wave` (mirrored, fading out) (bars).
+- `waveColor` — `ramp` (green to red), `text` or `accent` (ramp).
+- `wavePeaks` — caps that hang over the bars, then fall (true).
+- `waveFalloff` — how fast the caps fall, as a multiple (1).
+- `waveBars` — number of bars, 8 to 128 (48).
+- `waveHeight` — height, as a multiple of the default (1).
+- `waveSmoothing` — cava's noise reduction, 0 fast and jumpy to 100 slow (77).
 - `notificationIcons` — icons of the apps with notifications since the screen went black that you haven't dismissed or clicked (false).
 - `edgeLighting` — the edges glow in the app's colour when a notification arrives (false). Stays dark under Do Not Disturb.
 - `dimPercent` — backlight while on (1).
@@ -60,4 +69,6 @@ The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand e
 - 1% is as low as Omarchy's brightness helper goes.
 - A monitor switched to another input while it's on stays at 1% until it comes back.
 - Brave reports one player for all its tabs, so now playing can show the wrong tab.
+- The sample rate is what the player hands PipeWire, not the file's: a browser says 48 kHz for everything. No bitrate unless the player puts one in its metadata, and browsers don't.
+- The sound wave reads the speakers through a recording stream, so the bar's microphone icon shows as in use while it runs.
 - Notification icons can't tell whether you saw a toast on another monitor; only a dismiss or a click clears one.

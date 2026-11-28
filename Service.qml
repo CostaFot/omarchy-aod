@@ -123,6 +123,33 @@ Item {
   // that moves with whatever comes out of the speakers.
   readonly property bool nowPlayingOn: setting("nowPlaying", false, "boolean")
   readonly property bool soundWaveOn: setting("soundWave", false, "boolean")
+  // Under now playing, Winamp 2 style: elapsed and total time in
+  // seven-segment digits with a thin progress bar (on unless turned off),
+  // and the stream's sample rate and channels.
+  readonly property bool trackTimeOn: setting("trackTime", true, "boolean")
+  readonly property bool trackInfoOn: setting("trackInfo", false, "boolean")
+  // The wave's look, by default Winamp's analyser: bars with falling caps,
+  // green to red. `waveStyle`: "bars", "dots" (a spectrum from the bottom,
+  // bass on the left), "fill" (the area under it), "scope" (the waveform
+  // itself) or "wave" (mirrored pills fading out, the quiet one).
+  // `waveColor`: "ramp" (green, yellow, red going up), "text" or "accent".
+  // `wavePeaks`: caps that hang over the bars and fall, `waveFalloff` times
+  // as fast as the default.
+  readonly property string waveStyle: {
+    var v = setting("waveStyle", "bars", "string")
+    return ["wave", "dots", "fill", "scope"].indexOf(v) >= 0 ? v : "bars"
+  }
+  readonly property string waveColor: {
+    var v = setting("waveColor", "ramp", "string")
+    return v === "text" || v === "accent" ? v : "ramp"
+  }
+  readonly property bool wavePeaksOn: setting("wavePeaks", true, "boolean")
+  readonly property real waveFalloff: Math.max(0.1, Math.min(5, setting("waveFalloff", 1, "number")))
+  // Bar count (even, for cava's stereo halves), height as a multiple of the
+  // default, and cava's noise_reduction (0 fast and jumpy, 100 slow).
+  readonly property int waveBars: Math.max(8, Math.min(128, Math.round(setting("waveBars", 48, "number") / 2) * 2))
+  readonly property real waveHeight: Math.max(0.25, Math.min(4, setting("waveHeight", 1, "number")))
+  readonly property int waveSmoothing: Math.max(0, Math.min(100, Math.round(setting("waveSmoothing", 77, "number"))))
   // Notifications: icons of the apps with unread ones under the date (Pixel),
   // and the screen's edges glowing in the app's colour when one lands
   // (Samsung's edge lighting).
@@ -334,22 +361,88 @@ Item {
   readonly property string trackArtist: player ? (player.trackArtist || "") : ""
   readonly property string trackArt: player ? (player.trackArtUrl || "") : ""
 
-  // The sound wave, 48 bars (0..1, display order) that `bars` hands the
-  // overlay. Runs only while a screen is on and something plays.
+  // Elapsed and total, in seconds, for the time readout. MPRIS doesn't push
+  // the position as it moves, but reading it gives the current one, so it
+  // is read once a second while shown. 0 length: a live stream, no bar.
+  property real trackPosition: 0
+  readonly property real trackLength: player && player.lengthSupported ? Math.max(0, player.length) : 0
+  function readPosition() {
+    trackPosition = player && player.positionSupported ? Math.max(0, player.position) : 0
+  }
+  onPlayerChanged: readPosition()
+  Timer {
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.anyActive && root.nowPlayingOn && root.trackTimeOn && root.player !== null
+    onTriggered: root.readPosition()
+  }
+  // "3:07", or "1:02:03" past the hour.
+  function clockText(seconds) {
+    var s = Math.max(0, Math.floor(seconds))
+    var h = Math.floor(s / 3600)
+    var m = Math.floor(s / 60) % 60
+    var tail = (s % 60 < 10 ? ":0" : ":") + s % 60
+    return h > 0 ? h + (m < 10 ? ":0" : ":") + m + tail : m + tail
+  }
+
+  // The player's PipeWire stream, found by application name (Brave's says
+  // "Brave", as its MPRIS identity does), for the rate in node.rate
+  // ("1/48000") and the channel count. PipeWire never sees the file's
+  // bitrate; a player that puts one in its metadata gets it shown.
+  readonly property bool trackInfoWanted: anyActive && nowPlayingOn && trackInfoOn && player !== null
+  readonly property var playbackStreams: {
+    if (!trackInfoWanted) return []
+    var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
+    return nodes.filter(function (n) { return n && n.isStream && n.isSink })
+  }
+  PwObjectTracker { objects: root.playbackStreams }
+  readonly property string trackFormat: {
+    if (!trackInfoWanted) return ""
+    var parts = []
+    var meta = player.metadata || ({})
+    for (var key in meta) {
+      var rate = Number(meta[key])
+      if (/bitrate/i.test(key) && rate > 0) {
+        parts.push(Math.round(rate >= 10000 ? rate / 1000 : rate) + " kbps")
+        break
+      }
+    }
+    var want = String(player.identity || "").toLowerCase()
+    for (var i = 0; want && i < playbackStreams.length; i++) {
+      var node = playbackStreams[i]
+      var props = node.properties || ({})
+      var app = String(props["application.name"] || "").toLowerCase()
+      if (!app || (want.indexOf(app) < 0 && app.indexOf(want) < 0)) continue
+      var m = /^1\/(\d+)$/.exec(String(props["node.rate"] || ""))
+      var hz = m ? Number(m[1]) : Number(props["audio.rate"] || 0)
+      if (hz > 0) parts.push((hz / 1000).toFixed(1).replace(/\.0$/, "") + " kHz")
+      var channels = node.audio ? node.audio.channels.length : Number(props["audio.channels"] || 0)
+      if (channels > 0) parts.push(channels === 1 ? "mono" : channels === 2 ? "stereo" : channels + " ch")
+      break
+    }
+    return parts.join(" · ")
+  }
+
+  // The sound wave: `bars` (0..1, display order) for the spectrum looks,
+  // `scope` (-1..1) for the oscilloscope. Runs only while a screen is on
+  // and something plays.
   //
   // With cava installed: a real spectrum. cava reads PipeWire, does the FFT
   // and streams one line of bar heights per frame. In stereo it already
   // mirrors the channels with the bass in the middle (flipping it put the
-  // treble there instead, checked 2026-11-28).
+  // treble there instead, checked 2026-11-28); the bottom-up looks ask for
+  // mono, bass to treble left to right, like Winamp's analyser.
   //
   // Without it: loudness from a PipeWire peak meter, kept as a short history
   // drawn mirrored, newest in the middle, so each beat spreads outwards. The
   // meter hardly moves on mastered music (a metal album sat at 0.57-0.59), so
   // each sample is scaled against the lowest and highest of the last ~1.5 s.
   readonly property bool waveRunning: anyActive && soundWaveOn && player !== null
-  readonly property int waveBars: 48
+  readonly property bool spectrumRunning: waveRunning && waveStyle !== "scope"
   property var bars: []
-  onWaveRunningChanged: if (!waveRunning) { bars = []; rawPeaks = []; history = [] }
+  property var scope: []
+  onWaveRunningChanged: if (!waveRunning) { bars = []; scope = []; scopeLevel = 0; rawPeaks = []; history = [] }
 
   property bool cavaFound: false
   Process {
@@ -363,13 +456,18 @@ Item {
     "[input]", "method = pipewire", "source = auto",
     "[output]", "method = raw", "raw_target = /dev/stdout", "data_format = ascii",
     "ascii_max_range = 1000", "bar_delimiter = 59", "frame_delimiter = 10",
-    "channels = stereo", "mono_option = average",
-    "[smoothing]", "noise_reduction = 77", ""
+    "channels = " + (waveStyle === "wave" ? "stereo" : "mono"), "mono_option = average",
+    "[smoothing]", "noise_reduction = " + waveSmoothing, ""
   ].join("\n")
+  // A running Process keeps the command it started with, so a new config
+  // stops cava for a moment and starts it again. The pause also saves a
+  // restart for every step of a slider drag.
+  onCavaConfigChanged: cavaRestart.restart()
+  Timer { id: cavaRestart; interval: 400 }
 
   Process {
     id: cava
-    running: root.waveRunning && root.cavaFound
+    running: root.spectrumRunning && root.cavaFound && !cavaRestart.running
     command: ["bash", "-c",
       'f="${XDG_RUNTIME_DIR:-/tmp}/costafot-aod-cava.conf"; printf "%s" "$1" > "$f"; exec cava -p "$f"',
       "aod", root.cavaConfig]
@@ -388,17 +486,17 @@ Item {
   property var rawPeaks: []
   property var history: []
   PwObjectTracker {
-    objects: root.waveRunning && !root.cavaFound && Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+    objects: root.spectrumRunning && !root.cavaFound && Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
   }
   PwNodePeakMonitor {
     id: peakMonitor
     node: Pipewire.defaultAudioSink
-    enabled: root.waveRunning && !root.cavaFound
+    enabled: root.spectrumRunning && !root.cavaFound
   }
   Timer {
     interval: 33
     repeat: true
-    running: root.waveRunning && !root.cavaFound
+    running: root.spectrumRunning && !root.cavaFound
     onTriggered: {
       var peak = Math.max(0, Math.min(1, peakMonitor.peak))
       var raw = root.rawPeaks.slice(0, 44)
@@ -419,6 +517,67 @@ Item {
       root.bars = out
     }
   }
+
+  // The scope: samples of what the speakers play (the default sink's
+  // monitor, mono, 9600 Hz, 16-bit) from pw-record, written out by od as
+  // 320 numbers a line, 30 lines a second. cava 1.0 has a waveform mode,
+  // but its raw output only ever reads 0 or 1000 (checked 2026-11-28).
+  // od is what runs; pw-record dies on the broken pipe when it is stopped.
+  property real scopeLevel: 0
+  Process {
+    id: scopeReader
+    running: root.waveRunning && root.waveStyle === "scope"
+    command: ["bash", "-c",
+      'exec stdbuf -oL od -An -v -td2 -w640 < <(exec pw-record -P "{ stream.capture.sink = true node.name = costafot-aod-scope }" --rate 9600 --channels 1 --format s16 --raw --latency 20ms -)']
+    stdout: SplitParser {
+      onRead: function (line) { root.readScope(line) }
+    }
+  }
+  function readScope(line) {
+    var parts = line.trim().split(/\s+/)
+    var n = parts.length
+    if (n < 96) return
+    var s = new Array(n)
+    var peak = 0
+    for (var i = 0; i < n; i++) {
+      s[i] = Number(parts[i]) / 32768
+      peak = Math.max(peak, Math.abs(s[i]))
+    }
+    // Scaled to the loudest of the last second or so, as the meter fallback
+    // is: a quiet passage still fills the height, silence stays flat.
+    scopeLevel = Math.max(peak, scopeLevel * 0.97)
+    var gain = 0.9 / Math.max(scopeLevel, 0.03)
+    // From the first rising zero crossing, so a held note stands still
+    // instead of sliding along. 192 samples, 20 ms.
+    var start = 0
+    for (var j = 1; j < n / 3; j++)
+      if (s[j - 1] < 0 && s[j] >= 0) { start = j; break }
+    var len = Math.floor(n * 0.6)
+    var out = new Array(len)
+    for (var k = 0; k < len; k++) out[k] = Math.max(-1, Math.min(1, s[start + k] * gain))
+    scope = out
+  }
+
+  // Winamp's analyser colours, bottom to top, and the same ramp for one
+  // level (the wave look colours each pill by its height).
+  readonly property color rampLow: "#2fbf1a"
+  readonly property color rampMid: "#e0d010"
+  readonly property color rampHigh: "#ef3110"
+  function rampColor(t) {
+    t = Math.max(0, Math.min(1, t))
+    var low = t < 0.55
+    var a = low ? rampLow : rampMid
+    var b = low ? rampMid : rampHigh
+    var f = low ? t / 0.55 : (t - 0.55) / 0.45
+    return Qt.rgba(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f, 1)
+  }
+
+  // Seven-segment patterns for the time readout: bit 0 the top segment,
+  // then clockwise round the edge, bit 6 the middle.
+  readonly property var segmentPatterns: ({
+    "0": 0x3f, "1": 0x06, "2": 0x5b, "3": 0x4f, "4": 0x66,
+    "5": 0x6d, "6": 0x7d, "7": 0x07, "8": 0x7f, "9": 0x6f, "-": 0x40
+  })
 
   // --- Notifications ---------------------------------------------------------
   // Read from the shell's notification files (NotificationFeed.qml), only
@@ -551,6 +710,68 @@ Item {
       radius: width / 2
       antialiasing: true
       color: hand.ink
+    }
+  }
+
+  // Digits drawn as seven segments, like an old player's time display (no
+  // font needed). Takes digits, ":" and "-".
+  component Segments: Row {
+    id: digits
+    property string text: ""
+    property real size: 20
+    property color ink: Color.foreground
+    readonly property real stroke: Math.max(1, Math.round(size * 0.11))
+    readonly property real gap: Math.max(0.5, stroke * 0.25)
+    spacing: Math.round(size * 0.14)
+
+    Repeater {
+      model: digits.text.length
+
+      Item {
+        id: glyph
+        required property int index
+        readonly property string ch: digits.text.charAt(index)
+        readonly property bool colon: ch === ":"
+        readonly property int pattern: root.segmentPatterns[ch] || 0
+        width: colon ? digits.stroke : Math.round(digits.size * 0.52)
+        height: digits.size
+
+        Repeater {
+          model: glyph.colon ? 2 : 0
+          Rectangle {
+            required property int index
+            width: digits.stroke
+            height: width
+            y: digits.size * (index === 0 ? 0.3 : 0.7) - height / 2
+            radius: width / 4
+            color: digits.ink
+          }
+        }
+
+        // a (top), b, c (right), d (bottom), e, f (left), g (middle).
+        Repeater {
+          model: glyph.colon ? 0 : 7
+          Rectangle {
+            required property int index
+            readonly property bool across: index === 0 || index === 3 || index === 6
+            readonly property real t: digits.stroke
+            readonly property real g: digits.gap
+            readonly property real h: digits.size
+            x: across ? t / 2 + g : (index === 1 || index === 2 ? glyph.width - t : 0)
+            y: index === 0 ? 0
+              : index === 3 ? h - t
+              : index === 6 ? (h - t) / 2
+              : index === 1 || index === 5 ? t / 2 + g
+              : h / 2 + g
+            width: across ? glyph.width - t - 2 * g : t
+            height: across ? t : h / 2 - t / 2 - 2 * g
+            radius: t / 3
+            antialiasing: true
+            color: digits.ink
+            visible: ((glyph.pattern >> index) & 1) === 1
+          }
+        }
+      }
     }
   }
 
@@ -832,7 +1053,9 @@ Item {
             Row {
               id: nowPlaying
               readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
-              readonly property real textWidth: Math.min(Math.max(titleText.implicitWidth, artistText.implicitWidth), overlay.width * 0.6)
+              // Wide enough for the progress bar to read as one.
+              readonly property real textWidth: Math.min(Math.max(titleText.implicitWidth, artistText.implicitWidth,
+                                                                  root.trackTimeOn ? unit * 10 : 0), overlay.width * 0.6)
               visible: root.nowPlayingOn && root.trackTitle !== ""
               anchors.horizontalCenter: parent.horizontalCenter
               topPadding: unit * 1.2
@@ -876,32 +1099,263 @@ Item {
                   elide: Text.ElideRight
                   text: root.trackArtist
                 }
+
+                // Elapsed, a thin progress bar, the total. A live stream
+                // (no length) shows the elapsed time alone.
+                Row {
+                  id: trackTime
+                  readonly property real digit: Math.round(nowPlaying.unit * 0.55)
+                  readonly property bool known: root.trackLength > 0
+                  visible: root.trackTimeOn
+                  width: nowPlaying.textWidth
+                  topPadding: Math.round(nowPlaying.unit * 0.2)
+                  spacing: Math.round(nowPlaying.unit * 0.4)
+
+                  Segments { id: elapsed; size: trackTime.digit; text: root.clockText(root.trackPosition) }
+                  Item {
+                    visible: trackTime.known
+                    width: Math.max(0, trackTime.width - elapsed.width - total.width - trackTime.spacing * 2)
+                    height: trackTime.digit
+                    Rectangle {
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width
+                      height: Math.max(2, Math.round(nowPlaying.unit * 0.08))
+                      radius: height / 2
+                      color: Color.foreground
+                      opacity: 0.25
+                    }
+                    Rectangle {
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width * Math.min(1, root.trackPosition / Math.max(root.trackLength, 1))
+                      height: Math.max(2, Math.round(nowPlaying.unit * 0.08))
+                      radius: height / 2
+                      color: Color.foreground
+                    }
+                  }
+                  Segments { id: total; visible: trackTime.known; size: trackTime.digit; text: root.clockText(root.trackLength) }
+                }
+
+                Text {
+                  width: nowPlaying.textWidth
+                  visible: root.trackInfoOn && text !== ""
+                  textFormat: Text.PlainText
+                  color: Color.foreground
+                  opacity: 0.7
+                  font.family: Style.fontFamily
+                  font.pixelSize: Math.round(nowPlaying.unit * 0.55)
+                  font.letterSpacing: nowPlaying.unit * 0.04
+                  elide: Text.ElideRight
+                  text: root.trackFormat
+                }
               }
             }
 
-            // Sound wave: mirrored loudness history, fading towards the edges.
-            Row {
+            // Sound wave, in one of five looks (`waveStyle`). The same width
+            // whatever the bar count: 48 bars of the default width.
+            Item {
               id: wave
               readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
-              readonly property real barWidth: Math.max(2, Math.round(unit * 0.16))
+              readonly property int count: root.waveBars
+              readonly property real barWidth: Math.max(1, Math.round(unit * 0.16 * 48 / count))
+              readonly property color ink: root.waveColor === "accent" ? Color.accent : Color.foreground
               visible: root.soundWaveOn && root.player !== null
               anchors.horizontalCenter: parent.horizontalCenter
-              height: unit * 2
-              spacing: barWidth
+              width: (count * 2 - 1) * barWidth
+              height: Math.round(unit * 2 * root.waveHeight)
 
-              Repeater {
-                model: root.waveBars
+              // Wave: mirrored pills fading towards the edges; with the
+              // ramp each takes the colour of its height.
+              Row {
+                visible: root.waveStyle === "wave"
+                anchors.fill: parent
+                spacing: wave.barWidth
 
-                Rectangle {
-                  required property int index
-                  readonly property real level: index < root.bars.length ? root.bars[index] : 0
-                  readonly property real fromMiddle: Math.abs(index + 0.5 - root.waveBars / 2) / (root.waveBars / 2)
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: wave.barWidth
-                  height: Math.max(wave.barWidth, level * wave.height)
-                  radius: width / 2
-                  color: Color.foreground
-                  opacity: 1 - 0.7 * fromMiddle
+                Repeater {
+                  model: root.waveStyle === "wave" ? wave.count : 0
+
+                  Rectangle {
+                    required property int index
+                    readonly property real level: index < root.bars.length ? root.bars[index] : 0
+                    readonly property real fromMiddle: Math.abs(index + 0.5 - wave.count / 2) / (wave.count / 2)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: wave.barWidth
+                    height: Math.max(wave.barWidth, level * wave.height)
+                    radius: width / 2
+                    color: root.waveColor === "ramp" ? root.rampColor(level) : wave.ink
+                    opacity: 1 - 0.7 * fromMiddle
+                  }
+                }
+              }
+
+              // Bars, dots, fill and scope, painted on every frame. Peak
+              // caps are kept here, per screen: where each one is, how fast
+              // it falls, and until when it hangs before it starts to.
+              Canvas {
+                id: spectrum
+                anchors.fill: parent
+                visible: root.waveStyle !== "wave"
+                property var peaks: []
+                property var speed: []
+                property var holdUntil: []
+                property real last: 0
+
+                onVisibleChanged: if (visible) requestPaint()
+                Connections {
+                  target: root
+                  function onBarsChanged() { if (spectrum.visible && root.waveStyle !== "scope") spectrum.requestPaint() }
+                  function onScopeChanged() { if (spectrum.visible && root.waveStyle === "scope") spectrum.requestPaint() }
+                }
+
+                // Rises with the bar, hangs 0.4 s, then falls faster and
+                // faster, as Winamp's did.
+                function fall(levels, n) {
+                  var now = Date.now()
+                  var dt = last > 0 ? Math.min(0.1, (now - last) / 1000) : 0
+                  last = now
+                  var p = peaks.length === n ? peaks : new Array(n).fill(0)
+                  var v = speed.length === n ? speed : new Array(n).fill(0)
+                  var hold = holdUntil.length === n ? holdUntil : new Array(n).fill(0)
+                  var g = 3 * root.waveFalloff
+                  for (var i = 0; i < n; i++) {
+                    var level = levels[i] || 0
+                    if (level >= p[i]) { p[i] = level; v[i] = 0; hold[i] = now + 400 }
+                    else if (now > hold[i]) { v[i] += g * dt; p[i] = Math.max(level, p[i] - v[i] * dt) }
+                  }
+                  peaks = p
+                  speed = v
+                  holdUntil = hold
+                  return p
+                }
+
+                // Bottom to top for the spectrum; for the scope, green in
+                // the middle and red at both extremes.
+                function ramp(ctx, scope) {
+                  var grad = ctx.createLinearGradient(0, height, 0, 0)
+                  if (scope) {
+                    grad.addColorStop(0, root.rampHigh)
+                    grad.addColorStop(0.25, root.rampMid)
+                    grad.addColorStop(0.5, root.rampLow)
+                    grad.addColorStop(0.75, root.rampMid)
+                    grad.addColorStop(1, root.rampHigh)
+                  } else {
+                    grad.addColorStop(0, root.rampLow)
+                    grad.addColorStop(0.55, root.rampMid)
+                    grad.addColorStop(1, root.rampHigh)
+                  }
+                  return grad
+                }
+
+                // A smooth line through the tops of the bars.
+                function curve(ctx, levels, n, pitch, top) {
+                  var bw = wave.barWidth
+                  ctx.moveTo(0, height - levels[0] * top)
+                  for (var i = 0; i < n - 1; i++) {
+                    var x = i * pitch + bw / 2
+                    var y = height - levels[i] * top
+                    var nx = (i + 1) * pitch + bw / 2
+                    var ny = height - levels[i + 1] * top
+                    ctx.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2)
+                  }
+                  ctx.lineTo(width, height - levels[n - 1] * top)
+                }
+
+                onPaint: {
+                  var ctx = getContext("2d")
+                  ctx.reset()
+                  ctx.clearRect(0, 0, width, height)
+                  var style = root.waveStyle
+                  var ramped = root.waveColor === "ramp"
+                  var paint = ramped ? ramp(ctx, style === "scope") : String(wave.ink)
+                  // Winamp's caps were a light grey over the coloured bars.
+                  var capPaint = ramped ? String(Color.foreground) : paint
+                  var bw = wave.barWidth
+                  var pitch = bw * 2
+                  ctx.fillStyle = paint
+                  ctx.strokeStyle = paint
+                  ctx.lineJoin = "round"
+                  ctx.lineCap = "round"
+
+                  if (style === "scope") {
+                    var s = root.scope
+                    var line = Math.max(1.5, bw * 0.45)
+                    var half = height / 2 - line
+                    ctx.lineWidth = line
+                    ctx.beginPath()
+                    if (s.length < 2) {
+                      ctx.moveTo(0, height / 2)
+                      ctx.lineTo(width, height / 2)
+                    } else {
+                      for (var k = 0; k < s.length; k++) {
+                        var sx = k / (s.length - 1) * width
+                        var sy = height / 2 - s[k] * half
+                        if (k === 0) ctx.moveTo(sx, sy)
+                        else ctx.lineTo(sx, sy)
+                      }
+                    }
+                    ctx.stroke()
+                    return
+                  }
+
+                  var levels = root.bars
+                  var n = Math.min(levels.length, wave.count)
+                  if (n < 2) return
+                  var peaksOn = root.wavePeaksOn
+                  var tops = peaksOn ? fall(levels, n) : []
+                  var cap = Math.max(1, Math.round(bw * 0.4))
+                  // Room above the tallest bar for its cap, and for fill's lines.
+                  var top = style === "fill" ? height - 2 : peaksOn && style === "bars" ? height - cap - 1 : height
+
+                  if (style === "bars") {
+                    for (var i = 0; i < n; i++) {
+                      var bh = Math.round(levels[i] * top)
+                      if (bh > 0) ctx.fillRect(i * pitch, height - bh, bw, bh)
+                    }
+                    if (peaksOn) {
+                      ctx.fillStyle = capPaint
+                      for (var j = 0; j < n; j++) {
+                        var ph = Math.round(tops[j] * top)
+                        if (ph > 0) ctx.fillRect(j * pitch, height - ph - cap - 1, bw, cap)
+                      }
+                    }
+                  } else if (style === "dots") {
+                    // Square cells with half a cell between, like an LED meter.
+                    var gap = Math.max(1, Math.round(bw * 0.5))
+                    var row = bw + gap
+                    var rows = Math.max(3, Math.floor((height + gap) / row))
+                    for (var c = 0; c < n; c++) {
+                      var lit = Math.round(levels[c] * rows)
+                      for (var r = 0; r < lit; r++) ctx.fillRect(c * pitch, height - r * row - bw, bw, bw)
+                      if (!peaksOn) continue
+                      var pr = Math.round(tops[c] * rows) - 1
+                      if (pr >= lit) {
+                        ctx.fillStyle = capPaint
+                        ctx.fillRect(c * pitch, height - pr * row - bw, bw, bw)
+                        ctx.fillStyle = paint
+                      }
+                    }
+                  } else {
+                    // Fill: the area under the curve, half bright, under a
+                    // full-bright edge; the caps as a thin line above it.
+                    ctx.beginPath()
+                    curve(ctx, levels, n, pitch, top)
+                    ctx.lineTo(width, height)
+                    ctx.lineTo(0, height)
+                    ctx.closePath()
+                    ctx.globalAlpha = 0.5
+                    ctx.fill()
+                    ctx.globalAlpha = 1
+                    ctx.lineWidth = Math.max(1.5, bw * 0.4)
+                    ctx.beginPath()
+                    curve(ctx, levels, n, pitch, top)
+                    ctx.stroke()
+                    if (peaksOn) {
+                      ctx.strokeStyle = capPaint
+                      ctx.lineWidth = Math.max(1, bw * 0.25)
+                      ctx.beginPath()
+                      curve(ctx, tops, n, pitch, top)
+                      ctx.stroke()
+                    }
+                  }
                 }
               }
             }
@@ -975,6 +1429,8 @@ Item {
         if (root.monitors[name].active)
           unread[name] = root.unreadFor(name).map(function (row) { return notes.appId(row) })
       return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound,
+                              wave: { style: root.waveStyle, bars: root.waveBars, cava: cava.running, scope: scopeReader.running },
+                              track: { position: root.trackPosition, length: root.trackLength, format: root.trackFormat },
                               night: { mode: root.nightMode, from: root.nightWindow.from, to: root.nightWindow.to,
                                        source: root.nightWindow.source, red: root.redNow },
                               notifications: { watching: notes.enabled, unread: unread, colors: notes.colors } })
@@ -983,17 +1439,22 @@ Item {
     // `set background wallpaper`; `unset` puts the default back.
     function set(key: string, value: string): string {
       var numbers = ["wallpaperOpacity", "textOpacity", "clockX", "clockY",
-                     "driftX", "driftY", "dimPercent", "fallbackPercent"]
-      var flags = ["nowPlaying", "soundWave", "accent", "notificationIcons", "edgeLighting"]
+                     "driftX", "driftY", "dimPercent", "fallbackPercent",
+                     "waveBars", "waveHeight", "waveFalloff", "waveSmoothing"]
+      var flags = ["nowPlaying", "soundWave", "accent", "notificationIcons", "edgeLighting",
+                   "trackTime", "trackInfo", "wavePeaks"]
+      var choices = {
+        background: ["black", "wallpaper"],
+        clockFace: ["digital", "stacked", "analog"],
+        nightMode: ["off", "night", "always"],
+        waveStyle: ["wave", "bars", "dots", "fill", "scope"],
+        waveColor: ["text", "accent", "ramp"]
+      }
       var v
-      if (key === "background") {
-        if (value !== "black" && value !== "wallpaper") return "background is black or wallpaper"
-        v = value
-      } else if (key === "clockFace") {
-        if (["digital", "stacked", "analog"].indexOf(value) < 0) return "clockFace is digital, stacked or analog"
-        v = value
-      } else if (key === "nightMode") {
-        if (["off", "night", "always"].indexOf(value) < 0) return "nightMode is off, night or always"
+      if (choices[key]) {
+        var options = choices[key]
+        if (options.indexOf(value) < 0)
+          return key + " is " + options.slice(0, -1).join(", ") + " or " + options[options.length - 1]
         v = value
       } else if (key === "nightFrom" || key === "nightTo") {
         if (root.clockMinutes(value) < 0) return key + " takes a time, HH:MM"
@@ -1005,7 +1466,7 @@ Item {
         v = Number(value)
         if (!isFinite(v)) return key + " takes a number"
       } else {
-        return "unknown key; one of: background, clockFace, nightMode, nightFrom, nightTo, " + flags.concat(numbers).join(", ")
+        return "unknown key; one of: " + Object.keys(choices).concat(["nightFrom", "nightTo"], flags, numbers).join(", ")
       }
       var change = {}
       change[key] = v

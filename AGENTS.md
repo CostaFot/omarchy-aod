@@ -12,7 +12,10 @@ down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 - `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper,
   clock face, accent colour, clock brightness, red (off / at night / always),
   clock height, drift on/off, now playing, sound wave, unread notification
-  icons, edge lighting, backlight while on. The
+  icons, edge lighting, backlight while on. Now playing and the sound wave
+  work out of the box; their options stay folded until a click on the row
+  (label or chevron) unfolds them, and fold again at shell start (Costa: the
+  defaults should impress, customisation only after a click). The
   list sits in a `Flickable` that scrolls only when the screen is too short. IPC target
   `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
@@ -60,7 +63,9 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
   `textOpacity`, `clockFace`, `accent`, `nightMode`, `nightFrom`, `nightTo`,
-  `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`, `soundWave`,
+  `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`, `trackTime`,
+  `trackInfo`, `soundWave`, `waveStyle`, `waveColor`, `wavePeaks`,
+  `waveFalloff`, `waveBars`, `waveHeight`, `waveSmoothing`,
   `notificationIcons`, `edgeLighting`), read like Clippy reads its own:
   `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig` (property
   `configEntry`; `entry(name)` is the per-monitor state, don't reuse the name).
@@ -85,14 +90,40 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   first MPRIS player that is playing, static text. Brave reports one player
   for the whole browser and gives it to the last tab that played, so an X video
   can replace the YouTube tab there.
-- Sound wave (`soundWave`, off by default), 48 bars in `bars`, running only
-  while a screen is on and a player is playing. With `cava` on PATH (optional;
-  installed here 2026-11-28, Costa's OK) the service writes a config to
-  `$XDG_RUNTIME_DIR/costafot-aod-cava.conf` and reads cava's raw ASCII frames
-  (stereo, so bass sits in the middle already; don't flip the halves). Without
+- Under it (COS-364): `trackTime` (on by default) draws elapsed and total in
+  seven-segment digits (`Segments`, Rectangles, no font) with a progress bar.
+  MPRIS doesn't push position changes, so `player.position` is read once a
+  second while shown; no length (a live stream) shows elapsed alone.
+  `trackInfo` (off) shows the rate and channels of the player's PipeWire
+  stream, matched by `application.name` against the MPRIS identity, rate from
+  `node.rate` ("1/48000"); the nodes need a `PwObjectTracker` for their
+  properties. A browser always says 48 kHz. Bitrate only from MPRIS metadata,
+  which browsers don't fill.
+- Sound wave (`soundWave`, off by default), running only while a screen is on
+  and a player is playing. Defaults (Costa, 2026-11-28: they have to impress
+  out of the box): `waveStyle` `bars` with `wavePeaks` caps (hang 0.4 s, then
+  fall with gravity, `waveFalloff` × 3 heights/s², state per screen in the
+  Canvas), `waveColor` `ramp` (green, yellow, red bottom to top), 48 bars.
+  `bars`, `dots`, `fill` and `scope` are painted on a `Canvas` each frame (~5 %
+  of a core, fill ~9 %); `wave` is the old Repeater of mirrored pills. The
+  width stays that of 48 default bars whatever `waveBars` is.
+- Spectrum: with `cava` on PATH (optional; installed here 2026-11-28, Costa's
+  OK) the service writes a config to `$XDG_RUNTIME_DIR/costafot-aod-cava.conf`
+  and reads cava's raw ASCII frames. `wave` asks for stereo (bass in the middle
+  already; don't flip the halves), the others for mono (bass left, like
+  Winamp). cava 1.0 has no gravity setting; `waveSmoothing` is its
+  `noise_reduction`. A running `Process` keeps its old command, so a config
+  change stops cava for 400 ms (`cavaRestart`) and starts it again. Without
   cava it falls back to a `PwNodePeakMonitor` on the default sink, scaled
   against the last ~1.5 s of peaks because mastered music barely moves the
   meter (0.57-0.59 on a metal album), drawn as a mirrored history.
+- Scope: `pw-record` on the default sink's monitor (`stream.capture.sink`),
+  mono 9600 Hz s16, through `od` as 320 numbers a line. `od` is the exec'd
+  process; pw-record dies of SIGPIPE when it stops (checked, nothing left
+  behind). Gain follows a decaying peak, the window starts at a rising zero
+  crossing. cava 1.0's `waveform = 1` raw output only reads 0 or 1000, at any
+  sensitivity (checked 2026-11-28). Both cava and pw-record are capture
+  streams, so the bar's microphone icon shows "in use" while the wave runs.
 - Clock faces (`clockFace`): `digital` (HH:mm, default), `stacked` (hours
   over minutes with a short rule, the bar's vertical clock at full size) and
   `analog` (twelve ticks, hour and minute hands, no seconds hand since the
