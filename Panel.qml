@@ -155,8 +155,10 @@ Panel {
           }
         }
 
+        // Always there, greyed out on black, so the panel keeps its height.
         SliderRow {
-          visible: root.wallpaper
+          enabled: root.wallpaper
+          opacity: root.wallpaper ? 1 : 0.4
           label: strings.t("panel.wallpaperOpacity")
           key: "wallpaperOpacity"
           value: root.num("wallpaperOpacity", 0.4)

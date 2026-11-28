@@ -1,10 +1,12 @@
 # Always-On Display
 
-<img src="preview.png" width="360" alt="a black monitor with a dim clock and the date">
+<img src="assets/hero.gif" width="600" alt="the clock, the date, the song playing and a sound wave moving with it, over a dimmed wallpaper">
 
 An [Omarchy](https://omarchy.org) shell plugin that blacks out a monitor, leaves a dim clock and the date on it like a phone's always-on display, and drops its backlight to 1%. Off puts the picture and the brightness back.
 
 Sound keeps playing.
+
+<img src="assets/panel.gif" width="742" alt="the settings panel switching the background, the clock height and the sound wave, the monitor changing beside it">
 
 ## Install
 
