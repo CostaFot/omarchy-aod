@@ -86,6 +86,31 @@ Panel {
     }
   }
 
+  // A label with a switch on the right; flipping it writes `key` as true,
+  // or removes it (back to the default, off).
+  component ToggleRow: Item {
+    id: toggleRow
+    property string label: ""
+    property string key: ""
+    property bool checked: false
+    width: parent ? parent.width : 0
+    height: Math.max(toggleLabel.implicitHeight, toggleSwitch.implicitHeight)
+    Label {
+      id: toggleLabel
+      anchors.verticalCenter: parent.verticalCenter
+      width: parent.width - toggleSwitch.width - Style.space(8)
+      text: toggleRow.label
+    }
+    ToggleSwitch {
+      id: toggleSwitch
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      checked: toggleRow.checked
+      foreground: root.fg
+      onToggled: root.write(toggleRow.key, toggleRow.checked ? null : true)
+    }
+  }
+
   KeyboardPanel {
     id: panel
     anchorItem: root.anchorItem
@@ -179,6 +204,18 @@ Panel {
                 : { driftX: 0.1, driftY: 0.18 })
             }
           }
+        }
+
+        ToggleRow {
+          label: strings.t("panel.nowPlaying")
+          key: "nowPlaying"
+          checked: root.svc ? root.svc.nowPlayingOn : false
+        }
+
+        ToggleRow {
+          label: strings.t("panel.soundWave")
+          key: "soundWave"
+          checked: root.svc ? root.svc.soundWaveOn : false
         }
 
         SliderRow {

@@ -8,7 +8,8 @@ down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 - `BarWidget.qml` — monitor icon in each bar; left click toggles the monitor
   that bar is on (`QsWindow.window.screen.name`), right click opens the panel.
 - `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper and
-  clock brightness, clock height, drift on/off, backlight while on. IPC target
+  clock brightness, clock height, drift on/off, now playing, sound wave,
+  backlight while on. IPC target
   `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
 - Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
@@ -53,7 +54,8 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   for whatever else it shows.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
-  `textOpacity`, `clockX`, `clockY`, `driftX`, `driftY`), read like Clippy reads its own:
+  `textOpacity`, `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`,
+  `soundWave`), read like Clippy reads its own:
   `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig` (property
   `configEntry`; `entry(name)` is the per-monitor state, don't reuse the name).
   Writes go through `setSettings()` → `shell.updateEntryInline`, which replaces
@@ -66,6 +68,18 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   under the clock at `wallpaperOpacity`, loaded only while shown and uncached so
   it follows wallpaper changes, decoded at screen size. A video wallpaper fails
   to load and leaves black.
+- Now playing (`nowPlaying`, off by default): cover, title and artist of the
+  first MPRIS player that is playing, static text. Brave reports one player
+  for the whole browser and gives it to the last tab that played, so an X video
+  can replace the YouTube tab there.
+- Sound wave (`soundWave`, off by default), 48 bars in `bars`, running only
+  while a screen is on and a player is playing. With `cava` on PATH (optional;
+  installed here 2026-11-28, Costa's OK) the service writes a config to
+  `$XDG_RUNTIME_DIR/costafot-aod-cava.conf` and reads cava's raw ASCII frames
+  (stereo, so bass sits in the middle already; don't flip the halves). Without
+  cava it falls back to a `PwNodePeakMonitor` on the default sink, scaled
+  against the last ~1.5 s of peaks because mastered music barely moves the
+  meter (0.57-0.59 on a metal album), drawn as a mirrored history.
 - The clock's centre sits at `clockX`, `clockY` (fractions of the screen, 0.5
   each), clamped inside it. `driftX`, `driftY` (0 by default: IPS doesn't burn
   in) make it jump to a random spot around there every minute. Minute ticks are scheduled from epoch time,

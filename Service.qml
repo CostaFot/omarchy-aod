@@ -2,6 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Services.Mpris
+import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 import qs.Commons
 
@@ -108,6 +110,10 @@ Item {
   // the clock (what the iPhone's always-on display does).
   readonly property bool wallpaperOn: setting("background", "black", "string") === "wallpaper"
   readonly property real wallpaperOpacity: setting("wallpaperOpacity", 0.4, "number")
+  // Under the date: what's playing (title, artist, cover), and a sound wave
+  // that moves with whatever comes out of the speakers.
+  readonly property bool nowPlayingOn: setting("nowPlaying", false, "boolean")
+  readonly property bool soundWaveOn: setting("soundWave", false, "boolean")
   readonly property string wallpaperLink: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/current/background"
 
   // --- State ------------------------------------------------------------
@@ -286,6 +292,106 @@ Item {
     }
   }
 
+  // --- Now playing -----------------------------------------------------------
+  // The first player that is playing. Brave reports one player for the whole
+  // browser and hands it to the last tab that played, so this can name an X
+  // video over the YouTube tab; nothing to be done about that from here.
+  readonly property var player: {
+    var players = Mpris.players ? Mpris.players.values : []
+    for (var i = 0; i < players.length; i++)
+      if (players[i].isPlaying) return players[i]
+    return null
+  }
+  readonly property string trackTitle: player ? (player.trackTitle || "") : ""
+  readonly property string trackArtist: player ? (player.trackArtist || "") : ""
+  readonly property string trackArt: player ? (player.trackArtUrl || "") : ""
+
+  // The sound wave, 48 bars (0..1, display order) that `bars` hands the
+  // overlay. Runs only while a screen is on and something plays.
+  //
+  // With cava installed: a real spectrum. cava reads PipeWire, does the FFT
+  // and streams one line of bar heights per frame. In stereo it already
+  // mirrors the channels with the bass in the middle (flipping it put the
+  // treble there instead, checked 2026-11-28).
+  //
+  // Without it: loudness from a PipeWire peak meter, kept as a short history
+  // drawn mirrored, newest in the middle, so each beat spreads outwards. The
+  // meter hardly moves on mastered music (a metal album sat at 0.57-0.59), so
+  // each sample is scaled against the lowest and highest of the last ~1.5 s.
+  readonly property bool waveRunning: anyActive && soundWaveOn && player !== null
+  readonly property int waveBars: 48
+  property var bars: []
+  onWaveRunningChanged: if (!waveRunning) { bars = []; rawPeaks = []; history = [] }
+
+  property bool cavaFound: false
+  Process {
+    running: true
+    command: ["sh", "-c", "command -v cava"]
+    onExited: function (code) { root.cavaFound = code === 0 }
+  }
+
+  readonly property string cavaConfig: [
+    "[general]", "framerate = 30", "bars = " + waveBars, "autosens = 1",
+    "[input]", "method = pipewire", "source = auto",
+    "[output]", "method = raw", "raw_target = /dev/stdout", "data_format = ascii",
+    "ascii_max_range = 1000", "bar_delimiter = 59", "frame_delimiter = 10",
+    "channels = stereo", "mono_option = average",
+    "[smoothing]", "noise_reduction = 77", ""
+  ].join("\n")
+
+  Process {
+    id: cava
+    running: root.waveRunning && root.cavaFound
+    command: ["bash", "-c",
+      'f="${XDG_RUNTIME_DIR:-/tmp}/costafot-aod-cava.conf"; printf "%s" "$1" > "$f"; exec cava -p "$f"',
+      "aod", root.cavaConfig]
+    stdout: SplitParser {
+      onRead: function (line) {
+        var raw = line.split(";")
+        if (raw.length < root.waveBars) return
+        var out = new Array(root.waveBars)
+        for (var i = 0; i < root.waveBars; i++)
+          out[i] = Math.max(0, Math.min(1, Number(raw[i]) / 1000))
+        root.bars = out
+      }
+    }
+  }
+
+  property var rawPeaks: []
+  property var history: []
+  PwObjectTracker {
+    objects: root.waveRunning && !root.cavaFound && Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+  }
+  PwNodePeakMonitor {
+    id: peakMonitor
+    node: Pipewire.defaultAudioSink
+    enabled: root.waveRunning && !root.cavaFound
+  }
+  Timer {
+    interval: 33
+    repeat: true
+    running: root.waveRunning && !root.cavaFound
+    onTriggered: {
+      var peak = Math.max(0, Math.min(1, peakMonitor.peak))
+      var raw = root.rawPeaks.slice(0, 44)
+      raw.unshift(peak)
+      root.rawPeaks = raw
+      var lo = Math.min.apply(null, raw)
+      var hi = Math.max.apply(null, raw)
+      var level = peak < 0.005 ? 0 : 0.15 + 0.85 * (peak - lo) / Math.max(hi - lo, 0.03)
+      var half = root.waveBars / 2
+      var hist = root.history.slice(0, half - 1)
+      hist.unshift(level)
+      root.history = hist
+      var out = new Array(root.waveBars)
+      for (var i = 0; i < root.waveBars; i++) {
+        var age = i < half ? half - 1 - i : i - half
+        out[i] = age < hist.length ? hist[age] : 0
+      }
+      root.bars = out
+    }
+  }
+
   // --- Overlay -------------------------------------------------------------
   // Minute tick from epoch time (see the shell's WallClock for why not
   // SystemClock: wall-time scheduling misfires in the repeated DST hour).
@@ -392,6 +498,84 @@ Item {
             font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
             text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
           }
+
+          // Now playing: cover and two lines, static (no scrolling text).
+          Row {
+            id: nowPlaying
+            readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
+            readonly property real textWidth: Math.min(Math.max(titleText.implicitWidth, artistText.implicitWidth), overlay.width * 0.6)
+            visible: root.nowPlayingOn && root.trackTitle !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: unit * 1.2
+            spacing: unit * 0.6
+
+            Image {
+              id: cover
+              width: nowPlaying.unit * 2.4
+              height: width
+              visible: status === Image.Ready
+              source: nowPlaying.visible ? root.trackArt : ""
+              fillMode: Image.PreserveAspectCrop
+              sourceSize: Qt.size(width * 2, height * 2)
+              asynchronous: true
+              cache: false
+            }
+
+            Column {
+              anchors.verticalCenter: cover.visible ? cover.verticalCenter : undefined
+              spacing: nowPlaying.unit * 0.15
+
+              Text {
+                id: titleText
+                width: nowPlaying.textWidth
+                textFormat: Text.PlainText
+                color: Color.foreground
+                font.family: Style.fontFamily
+                font.pixelSize: Math.round(nowPlaying.unit * 0.85)
+                elide: Text.ElideRight
+                text: root.trackTitle
+              }
+              Text {
+                id: artistText
+                width: nowPlaying.textWidth
+                visible: text !== ""
+                textFormat: Text.PlainText
+                color: Color.foreground
+                opacity: 0.7
+                font.family: Style.fontFamily
+                font.pixelSize: Math.round(nowPlaying.unit * 0.7)
+                elide: Text.ElideRight
+                text: root.trackArtist
+              }
+            }
+          }
+
+          // Sound wave: mirrored loudness history, fading towards the edges.
+          Row {
+            id: wave
+            readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
+            readonly property real barWidth: Math.max(2, Math.round(unit * 0.16))
+            visible: root.soundWaveOn && root.player !== null
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: unit * 2
+            spacing: barWidth
+
+            Repeater {
+              model: root.waveBars
+
+              Rectangle {
+                required property int index
+                readonly property real level: index < root.bars.length ? root.bars[index] : 0
+                readonly property real fromMiddle: Math.abs(index + 0.5 - root.waveBars / 2) / (root.waveBars / 2)
+                anchors.verticalCenter: parent.verticalCenter
+                width: wave.barWidth
+                height: Math.max(wave.barWidth, level * wave.height)
+                radius: width / 2
+                color: Color.foreground
+                opacity: 1 - 0.7 * fromMiddle
+              }
+            }
+          }
         }
 
         // Swallows clicks so nothing underneath is touched by accident; the
@@ -410,17 +594,27 @@ Item {
     target: "aod"
 
     function status(): string {
-      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings })
+      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound })
     }
     // The settings the panel edits, by shell.json key: `set textOpacity 0.5`,
     // `set background wallpaper`; `unset` puts the default back.
     function set(key: string, value: string): string {
-      var keys = ["background", "wallpaperOpacity", "textOpacity", "clockX", "clockY",
-                  "driftX", "driftY", "dimPercent", "fallbackPercent"]
-      if (keys.indexOf(key) < 0) return "unknown key; one of: " + keys.join(", ")
-      var v = key === "background" ? value : Number(value)
-      if (key === "background" && v !== "black" && v !== "wallpaper") return "background is black or wallpaper"
-      if (key !== "background" && !isFinite(v)) return key + " takes a number"
+      var numbers = ["wallpaperOpacity", "textOpacity", "clockX", "clockY",
+                     "driftX", "driftY", "dimPercent", "fallbackPercent"]
+      var flags = ["nowPlaying", "soundWave"]
+      var v
+      if (key === "background") {
+        if (value !== "black" && value !== "wallpaper") return "background is black or wallpaper"
+        v = value
+      } else if (flags.indexOf(key) >= 0) {
+        if (value !== "true" && value !== "false") return key + " is true or false"
+        v = value === "true"
+      } else if (numbers.indexOf(key) >= 0) {
+        v = Number(value)
+        if (!isFinite(v)) return key + " takes a number"
+      } else {
+        return "unknown key; one of: background, " + flags.concat(numbers).join(", ")
+      }
       var change = {}
       change[key] = v
       return root.setSettings(change) ? key + " = " + value : "can't write shell.json"
