@@ -7,7 +7,7 @@ display: black layer, dim clock and date, backlight down over DDC/CI.
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
 - `BarWidget.qml` — monitor icon in the bar, highlighted while on; click toggles.
 - `i18n/en.json` — tooltip strings.
-- Board: COS-354 (team COS, label `omarchy`). No Linear project yet.
+- Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
 
 ## Installed as
 
