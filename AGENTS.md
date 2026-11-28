@@ -8,8 +8,8 @@ down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 - `BarWidget.qml` — monitor icon in each bar; left click toggles the monitor
   that bar is on (`QsWindow.window.screen.name`), right click opens the panel.
 - `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper and
-  clock brightness, clock height, drift on/off, now playing, sound wave,
-  backlight while on. IPC target
+  clock brightness, red (off / at night / always), clock height, drift
+  on/off, now playing, sound wave, backlight while on. IPC target
   `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
 - Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
@@ -54,8 +54,8 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   for whatever else it shows.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
-  `textOpacity`, `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`,
-  `soundWave`), read like Clippy reads its own:
+  `textOpacity`, `nightMode`, `nightFrom`, `nightTo`, `clockX`, `clockY`,
+  `driftX`, `driftY`, `nowPlaying`, `soundWave`), read like Clippy reads its own:
   `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig` (property
   `configEntry`; `entry(name)` is the per-monitor state, don't reuse the name).
   Writes go through `setSettings()` → `shell.updateEntryInline`, which replaces
@@ -68,6 +68,13 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   under the clock at `wallpaperOpacity`, loaded only while shown and uncached so
   it follows wallpaper changes, decoded at screen size. A video wallpaper fails
   to load and leaves black.
+- Red (`nightMode`: `off`, `night`, `always`): one `MultiEffect`
+  colorization on the `face` item (wallpaper, clock, cover, wave), wallpaper
+  at half opacity while red. Night window: `nightFrom`/`nightTo` if both
+  set, else Sunset Night Light's warmest step to the step after (sunrise),
+  from `nightlight-auto show --json` every 30 min, else 22:00–07:00. Its
+  pause is ignored. Flips on the minute tick, 3 s fade while the screen is
+  up, instant at turn-on. `status` reports the window and its source.
 - Now playing (`nowPlaying`, off by default): cover, title and artist of the
   first MPRIS player that is playing, static text. Brave reports one player
   for the whole browser and gives it to the last tab that played, so an X video

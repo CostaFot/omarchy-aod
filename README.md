@@ -41,6 +41,8 @@ The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand e
 - `background` — `black` or `wallpaper` (black).
 - `wallpaperOpacity` — how much of the wallpaper shows (0.4).
 - `textOpacity` — clock and date brightness (0.35).
+- `nightMode` — `off`, `night` or `always` (off). Red clock and wallpaper. Night is full tint to sunrise in [Sunset Night Light](https://github.com/matt-shearing/omarchy-nightlight-auto), 22:00–07:00 without it.
+- `nightFrom`, `nightTo` — night hours of your own, `HH:MM`.
 - `clockX`, `clockY` — clock position, 0 to 1 across and down (0.5, 0.5).
 - `driftX`, `driftY` — how far the clock jumps every minute (0, 0).
 - `nowPlaying` — cover, title and artist of what's playing (false).

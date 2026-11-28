@@ -34,6 +34,7 @@ Panel {
   function preview(key, value) { if (svc) svc.previewSetting(key, tidy(value)) }
 
   readonly property bool wallpaper: svc ? svc.wallpaperOn : false
+  readonly property string nightMode: svc ? svc.nightMode : "off"
   readonly property bool drifting: svc ? (svc.driftX > 0 || svc.driftY > 0) : false
 
   component Label: Text {
@@ -172,6 +173,35 @@ Panel {
           value: root.num("textOpacity", 0.35)
           minimum: 0.1
           valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+        }
+
+        // Red like iPhone StandBy's night mode; "At night" shows tonight's hours.
+        Column {
+          width: parent.width
+          spacing: Style.space(6)
+          Item {
+            width: parent.width
+            height: redLabel.implicitHeight
+            Label { id: redLabel; text: strings.t("panel.red"); width: parent.width - redHours.width - Style.space(8) }
+            Value {
+              id: redHours
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              visible: root.nightMode === "night"
+              text: root.svc ? root.svc.nightWindow.from + "–" + root.svc.nightWindow.to : ""
+            }
+          }
+          ButtonGroup {
+            value: root.nightMode
+            options: [
+              { value: "off", label: strings.t("panel.redOff") },
+              { value: "night", label: strings.t("panel.redNight") },
+              { value: "always", label: strings.t("panel.redAlways") }
+            ]
+            foreground: root.fg
+            fontFamily: root.fontFamily
+            onChanged: function (v) { root.write("nightMode", v === "off" ? null : v) }
+          }
         }
 
         SliderRow {

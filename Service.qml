@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -115,6 +116,16 @@ Item {
   readonly property bool nowPlayingOn: setting("nowPlaying", false, "boolean")
   readonly property bool soundWaveOn: setting("soundWave", false, "boolean")
   readonly property string wallpaperLink: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/current/background"
+  // Red at night, like iPhone StandBy: "off", "night" or "always". Night is
+  // `nightFrom` to `nightTo` ("HH:MM") when both are set, else Sunset Night
+  // Light's schedule when it is installed, else 22:00 to 07:00.
+  readonly property string nightMode: {
+    var v = setting("nightMode", "off", "string")
+    return v === "night" || v === "always" ? v : "off"
+  }
+  readonly property string nightFrom: setting("nightFrom", "", "string")
+  readonly property string nightTo: setting("nightTo", "", "string")
+  readonly property color nightColor: "#ff2015"
 
   // --- State ------------------------------------------------------------
   // Per monitor, keyed by connector name: { active, dimmed, saved }.
@@ -392,6 +403,66 @@ Item {
     }
   }
 
+  // --- Night ---------------------------------------------------------------
+  // With Sunset Night Light (contra.nightlight) installed, night starts at the
+  // warmest step of its ramp, the `full_tint_by` hour when the evening is
+  // meant to be winding down, and ends at the step after it, sunrise. Read
+  // from its CLI every half hour; the times move about a minute a day. Its
+  // pause doesn't count: that's about the screen's colours while working.
+  property var nightSchedule: null
+  function parseNightSchedule(text) {
+    try {
+      var steps = JSON.parse(text).steps
+      var warmest = -1
+      for (var i = 0; i < steps.length; i++) {
+        var t = steps[i].temperature
+        if (typeof t === "number" && (warmest < 0 || t < steps[warmest].temperature)) warmest = i
+      }
+      if (warmest < 0 || steps.length < 2) return null
+      return { from: steps[warmest].time, to: steps[(warmest + 1) % steps.length].time }
+    } catch (err) {
+      return null
+    }
+  }
+  Process {
+    id: nightlightShow
+    command: ["sh", "-c", "command -v nightlight-auto >/dev/null || exit 1; exec nightlight-auto show --json"]
+    stdout: StdioCollector { id: nightlightOut }
+    onExited: function (code) {
+      root.nightSchedule = code === 0 ? root.parseNightSchedule(nightlightOut.text) : null
+    }
+  }
+  Timer {
+    interval: 30 * 60 * 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.nightMode === "night"
+    onTriggered: if (!nightlightShow.running) nightlightShow.running = true
+  }
+
+  // "HH:MM" to minutes since midnight, -1 when it isn't one.
+  function clockMinutes(hhmm) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || "")
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return -1
+    return Number(m[1]) * 60 + Number(m[2])
+  }
+  readonly property var nightWindow: {
+    if (clockMinutes(nightFrom) >= 0 && clockMinutes(nightTo) >= 0)
+      return { from: nightFrom, to: nightTo, source: "settings" }
+    if (nightSchedule)
+      return { from: nightSchedule.from, to: nightSchedule.to, source: "nightlight" }
+    return { from: "22:00", to: "07:00", source: "default" }
+  }
+  // Follows `now`, so it flips on the minute tick while a screen is on.
+  readonly property bool redNow: {
+    if (nightMode === "always") return true
+    if (nightMode !== "night") return false
+    var m = now.getHours() * 60 + now.getMinutes()
+    var from = clockMinutes(nightWindow.from)
+    var to = clockMinutes(nightWindow.to)
+    return from <= to ? m >= from && m < to : m >= from || m < to
+  }
+
   // --- Overlay -------------------------------------------------------------
   // Minute tick from epoch time (see the shell's WallClock for why not
   // SystemClock: wall-time scheduling misfires in the repeated DST hour).
@@ -457,122 +528,144 @@ Item {
           }
         }
 
-        // Loaded only while shown, uncached, so each turn-on picks up the
-        // wallpaper of the moment. Decoded at screen size: stock wallpapers
-        // run to 10k px wide. A video wallpaper fails to load and leaves black.
-        Image {
+        // Everything drawn: wallpaper, clock, cover and wave. At night it all
+        // goes through one red filter (colorization keeps the brightness,
+        // swaps the colour), so the cover and wallpaper turn red with the
+        // text. Fades over a few seconds when night starts with the screen
+        // up; at once when the screen comes on already at night.
+        Item {
+          id: face
           anchors.fill: parent
-          source: overlay.shown && root.wallpaperOn ? "file://" + root.wallpaperLink : ""
-          fillMode: Image.PreserveAspectCrop
-          sourceSize: Qt.size(Math.ceil(overlay.width * overlay.screen.devicePixelRatio),
-                              Math.ceil(overlay.height * overlay.screen.devicePixelRatio))
-          asynchronous: true
-          cache: false
-          opacity: status === Image.Ready ? root.wallpaperOpacity : 0
-          Behavior on opacity {
-            NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+          property real red: root.redNow ? 1 : 0
+          Behavior on red {
+            enabled: veil.opacity >= 1
+            NumberAnimation { duration: Style.duration(3000); easing.type: Easing.InOutQuad }
           }
-        }
-
-        Column {
-          spacing: Math.round(overlay.width * 0.01)
-          opacity: root.textOpacity
-          x: Math.max(0, Math.min(overlay.width - width, (root.clockX + root.offsetX) * overlay.width - width / 2))
-          y: Math.max(0, Math.min(overlay.height - height, (root.clockY + root.offsetY) * overlay.height - height / 2))
-
-          Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            textFormat: Text.PlainText
-            color: Color.foreground
-            font.family: Style.fontFamily
-            font.weight: Font.Light
-            font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.2)
-            text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH:mm")
+          layer.enabled: red > 0
+          layer.effect: MultiEffect {
+            colorization: face.red
+            colorizationColor: root.nightColor
           }
 
-          Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            textFormat: Text.PlainText
-            color: Color.foreground
-            font.family: Style.fontFamily
-            font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
-            text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
-          }
-
-          // Now playing: cover and two lines, static (no scrolling text).
-          Row {
-            id: nowPlaying
-            readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
-            readonly property real textWidth: Math.min(Math.max(titleText.implicitWidth, artistText.implicitWidth), overlay.width * 0.6)
-            visible: root.nowPlayingOn && root.trackTitle !== ""
-            anchors.horizontalCenter: parent.horizontalCenter
-            topPadding: unit * 1.2
-            spacing: unit * 0.6
-
-            Image {
-              id: cover
-              width: nowPlaying.unit * 2.4
-              height: width
-              visible: status === Image.Ready
-              source: nowPlaying.visible ? root.trackArt : ""
-              fillMode: Image.PreserveAspectCrop
-              sourceSize: Qt.size(width * 2, height * 2)
-              asynchronous: true
-              cache: false
-            }
-
-            Column {
-              anchors.verticalCenter: cover.visible ? cover.verticalCenter : undefined
-              spacing: nowPlaying.unit * 0.15
-
-              Text {
-                id: titleText
-                width: nowPlaying.textWidth
-                textFormat: Text.PlainText
-                color: Color.foreground
-                font.family: Style.fontFamily
-                font.pixelSize: Math.round(nowPlaying.unit * 0.85)
-                elide: Text.ElideRight
-                text: root.trackTitle
-              }
-              Text {
-                id: artistText
-                width: nowPlaying.textWidth
-                visible: text !== ""
-                textFormat: Text.PlainText
-                color: Color.foreground
-                opacity: 0.7
-                font.family: Style.fontFamily
-                font.pixelSize: Math.round(nowPlaying.unit * 0.7)
-                elide: Text.ElideRight
-                text: root.trackArtist
-              }
+          // Loaded only while shown, uncached, so each turn-on picks up the
+          // wallpaper of the moment. Decoded at screen size: stock wallpapers
+          // run to 10k px wide. A video wallpaper fails to load and leaves black.
+          Image {
+            anchors.fill: parent
+            source: overlay.shown && root.wallpaperOn ? "file://" + root.wallpaperLink : ""
+            fillMode: Image.PreserveAspectCrop
+            sourceSize: Qt.size(Math.ceil(overlay.width * overlay.screen.devicePixelRatio),
+                                Math.ceil(overlay.height * overlay.screen.devicePixelRatio))
+            asynchronous: true
+            cache: false
+            // Half as bright once red: in one hue the clock only stands out
+            // by brightness, and it barely did over a red wallpaper.
+            opacity: status === Image.Ready ? root.wallpaperOpacity * (1 - 0.5 * face.red) : 0
+            Behavior on opacity {
+              NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
             }
           }
 
-          // Sound wave: mirrored loudness history, fading towards the edges.
-          Row {
-            id: wave
-            readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
-            readonly property real barWidth: Math.max(2, Math.round(unit * 0.16))
-            visible: root.soundWaveOn && root.player !== null
-            anchors.horizontalCenter: parent.horizontalCenter
-            height: unit * 2
-            spacing: barWidth
+          Column {
+            spacing: Math.round(overlay.width * 0.01)
+            opacity: root.textOpacity
+            x: Math.max(0, Math.min(overlay.width - width, (root.clockX + root.offsetX) * overlay.width - width / 2))
+            y: Math.max(0, Math.min(overlay.height - height, (root.clockY + root.offsetY) * overlay.height - height / 2))
 
-            Repeater {
-              model: root.waveBars
+            Text {
+              anchors.horizontalCenter: parent.horizontalCenter
+              textFormat: Text.PlainText
+              color: Color.foreground
+              font.family: Style.fontFamily
+              font.weight: Font.Light
+              font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.2)
+              text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH:mm")
+            }
 
-              Rectangle {
-                required property int index
-                readonly property real level: index < root.bars.length ? root.bars[index] : 0
-                readonly property real fromMiddle: Math.abs(index + 0.5 - root.waveBars / 2) / (root.waveBars / 2)
-                anchors.verticalCenter: parent.verticalCenter
-                width: wave.barWidth
-                height: Math.max(wave.barWidth, level * wave.height)
-                radius: width / 2
-                color: Color.foreground
-                opacity: 1 - 0.7 * fromMiddle
+            Text {
+              anchors.horizontalCenter: parent.horizontalCenter
+              textFormat: Text.PlainText
+              color: Color.foreground
+              font.family: Style.fontFamily
+              font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
+              text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
+            }
+
+            // Now playing: cover and two lines, static (no scrolling text).
+            Row {
+              id: nowPlaying
+              readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
+              readonly property real textWidth: Math.min(Math.max(titleText.implicitWidth, artistText.implicitWidth), overlay.width * 0.6)
+              visible: root.nowPlayingOn && root.trackTitle !== ""
+              anchors.horizontalCenter: parent.horizontalCenter
+              topPadding: unit * 1.2
+              spacing: unit * 0.6
+
+              Image {
+                id: cover
+                width: nowPlaying.unit * 2.4
+                height: width
+                visible: status === Image.Ready
+                source: nowPlaying.visible ? root.trackArt : ""
+                fillMode: Image.PreserveAspectCrop
+                sourceSize: Qt.size(width * 2, height * 2)
+                asynchronous: true
+                cache: false
+              }
+
+              Column {
+                anchors.verticalCenter: cover.visible ? cover.verticalCenter : undefined
+                spacing: nowPlaying.unit * 0.15
+
+                Text {
+                  id: titleText
+                  width: nowPlaying.textWidth
+                  textFormat: Text.PlainText
+                  color: Color.foreground
+                  font.family: Style.fontFamily
+                  font.pixelSize: Math.round(nowPlaying.unit * 0.85)
+                  elide: Text.ElideRight
+                  text: root.trackTitle
+                }
+                Text {
+                  id: artistText
+                  width: nowPlaying.textWidth
+                  visible: text !== ""
+                  textFormat: Text.PlainText
+                  color: Color.foreground
+                  opacity: 0.7
+                  font.family: Style.fontFamily
+                  font.pixelSize: Math.round(nowPlaying.unit * 0.7)
+                  elide: Text.ElideRight
+                  text: root.trackArtist
+                }
+              }
+            }
+
+            // Sound wave: mirrored loudness history, fading towards the edges.
+            Row {
+              id: wave
+              readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
+              readonly property real barWidth: Math.max(2, Math.round(unit * 0.16))
+              visible: root.soundWaveOn && root.player !== null
+              anchors.horizontalCenter: parent.horizontalCenter
+              height: unit * 2
+              spacing: barWidth
+
+              Repeater {
+                model: root.waveBars
+
+                Rectangle {
+                  required property int index
+                  readonly property real level: index < root.bars.length ? root.bars[index] : 0
+                  readonly property real fromMiddle: Math.abs(index + 0.5 - root.waveBars / 2) / (root.waveBars / 2)
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: wave.barWidth
+                  height: Math.max(wave.barWidth, level * wave.height)
+                  radius: width / 2
+                  color: Color.foreground
+                  opacity: 1 - 0.7 * fromMiddle
+                }
               }
             }
           }
@@ -594,7 +687,9 @@ Item {
     target: "aod"
 
     function status(): string {
-      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound })
+      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound,
+                              night: { mode: root.nightMode, from: root.nightWindow.from, to: root.nightWindow.to,
+                                       source: root.nightWindow.source, red: root.redNow } })
     }
     // The settings the panel edits, by shell.json key: `set textOpacity 0.5`,
     // `set background wallpaper`; `unset` puts the default back.
@@ -606,6 +701,12 @@ Item {
       if (key === "background") {
         if (value !== "black" && value !== "wallpaper") return "background is black or wallpaper"
         v = value
+      } else if (key === "nightMode") {
+        if (["off", "night", "always"].indexOf(value) < 0) return "nightMode is off, night or always"
+        v = value
+      } else if (key === "nightFrom" || key === "nightTo") {
+        if (root.clockMinutes(value) < 0) return key + " takes a time, HH:MM"
+        v = value
       } else if (flags.indexOf(key) >= 0) {
         if (value !== "true" && value !== "false") return key + " is true or false"
         v = value === "true"
@@ -613,7 +714,7 @@ Item {
         v = Number(value)
         if (!isFinite(v)) return key + " takes a number"
       } else {
-        return "unknown key; one of: background, " + flags.concat(numbers).join(", ")
+        return "unknown key; one of: background, nightMode, nightFrom, nightTo, " + flags.concat(numbers).join(", ")
       }
       var change = {}
       change[key] = v
