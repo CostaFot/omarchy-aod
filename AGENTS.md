@@ -50,7 +50,7 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   for whatever else it shows.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
-  `textOpacity`, `driftX`, `driftY`), read like Clippy reads its own:
+  `textOpacity`, `clockX`, `clockY`, `driftX`, `driftY`), read like Clippy reads its own:
   `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig`. A hand edit
   does not reach the service until the shell restarts (checked 2026-11-28:
   changing `wallpaperOpacity` live did nothing), so the README says restart.
@@ -58,8 +58,9 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   under the clock at `wallpaperOpacity`, loaded only while shown and uncached so
   it follows wallpaper changes, decoded at screen size. A video wallpaper fails
   to load and leaves black.
-- The clock jumps to a random spot near the centre every minute (`driftX`,
-  `driftY`) to spread the glow. Minute ticks are scheduled from epoch time,
+- The clock's centre sits at `clockX`, `clockY` (fractions of the screen, 0.5
+  each), clamped inside it. `driftX`, `driftY` (0 by default: IPS doesn't burn
+  in) make it jump to a random spot around there every minute. Minute ticks are scheduled from epoch time,
   like the shell's own `WallClock`, not `SystemClock`.
 
 ## IPC

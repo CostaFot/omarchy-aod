@@ -49,9 +49,14 @@ Item {
   readonly property int fallbackPercent: setting("fallbackPercent", 50, "number")
   // Clock and date opacity.
   readonly property real textOpacity: setting("textOpacity", 0.35, "number")
-  // How far the clock wanders each minute, as a fraction of the screen.
-  readonly property real driftX: setting("driftX", 0.1, "number")
-  readonly property real driftY: setting("driftY", 0.18, "number")
+  // Where the clock's centre sits, as a fraction of the screen (0.5 = middle).
+  readonly property real clockX: setting("clockX", 0.5, "number")
+  readonly property real clockY: setting("clockY", 0.5, "number")
+  // How far the clock wanders from there each minute, as a fraction of the
+  // screen. Off by default: the phone trick against burn-in, which an IPS
+  // panel doesn't need.
+  readonly property real driftX: setting("driftX", 0, "number")
+  readonly property real driftY: setting("driftY", 0, "number")
   // "black", or "wallpaper": the current Omarchy wallpaper, dimmed, behind
   // the clock (what the iPhone's always-on display does).
   readonly property bool wallpaperOn: setting("background", "black", "string") === "wallpaper"
@@ -319,8 +324,8 @@ Item {
         Column {
           spacing: Math.round(overlay.width * 0.01)
           opacity: root.textOpacity
-          x: (overlay.width - width) / 2 + root.offsetX * overlay.width
-          y: (overlay.height - height) / 2 + root.offsetY * overlay.height
+          x: Math.max(0, Math.min(overlay.width - width, (root.clockX + root.offsetX) * overlay.width - width / 2))
+          y: Math.max(0, Math.min(overlay.height - height, (root.clockY + root.offsetY) * overlay.height - height / 2))
 
           Text {
             anchors.horizontalCenter: parent.horizontalCenter
