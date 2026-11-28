@@ -447,7 +447,8 @@ Item {
   property bool cavaFound: false
   Process {
     running: true
-    command: ["sh", "-c", "command -v cava"]
+    // cava's config goes in $XDG_RUNTIME_DIR, never a shared /tmp path; without it, the meter.
+    command: ["sh", "-c", "[ -n \"$XDG_RUNTIME_DIR\" ] && command -v cava"]
     onExited: function (code) { root.cavaFound = code === 0 }
   }
 
@@ -469,7 +470,7 @@ Item {
     id: cava
     running: root.spectrumRunning && root.cavaFound && !cavaRestart.running
     command: ["bash", "-c",
-      'f="${XDG_RUNTIME_DIR:-/tmp}/costafot-aod-cava.conf"; printf "%s" "$1" > "$f"; exec cava -p "$f"',
+      '[ -n "$XDG_RUNTIME_DIR" ] || exit 1; f="$XDG_RUNTIME_DIR/costafot-aod-cava.conf"; printf "%s" "$1" > "$f"; exec cava -p "$f"',
       "aod", root.cavaConfig]
     stdout: SplitParser {
       onRead: function (line) {

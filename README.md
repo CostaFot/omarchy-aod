@@ -20,11 +20,7 @@ To toggle the focused monitor from a key, in `~/.config/hypr/bindings.lua`:
 o.bind("SUPER + ALT + D", "Always-on display", "omarchy-shell aod toggle")
 ```
 
-The spectrum analyser wants `cava` (optional, it falls back to overall loudness without it):
-
-```bash
-sudo pacman -S cava
-```
+The spectrum analyser uses `cava` when it's installed (it's in the Arch repos), and overall loudness without it.
 
 Remove with `omarchy plugin remove costafot.aod`.
 

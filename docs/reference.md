@@ -4,6 +4,11 @@ Omarchy shell plugin (Quickshell/QML), id `costafot.aod`. Turns a monitor into
 a phone-style always-on display: black layer, dim clock and date, backlight
 down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 
+This file stays out of the repo root on purpose: the marketplace reviewers
+treat a root `AGENTS.md`/`CLAUDE.md` in a plugin as an instruction-injection
+surface. The local `CLAUDE.md` that points here is git-excluded
+(`.git/info/exclude`); don't commit one.
+
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
 - `NotificationFeed.qml` — reads the shell's notification files for the
   unread icons and edge lighting; used by `Service.qml`.
@@ -109,7 +114,8 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   width stays that of 48 default bars whatever `waveBars` is.
 - Spectrum: with `cava` on PATH (optional; installed here 2026-11-28, Costa's
   OK) the service writes a config to `$XDG_RUNTIME_DIR/costafot-aod-cava.conf`
-  and reads cava's raw ASCII frames. `wave` asks for stereo (bass in the middle
+  and reads cava's raw ASCII frames. No `XDG_RUNTIME_DIR`, no cava (never a
+  shared `/tmp` path; marketplace reviewers read shell strings). `wave` asks for stereo (bass in the middle
   already; don't flip the halves), the others for mono (bass left, like
   Winamp). cava 1.0 has no gravity setting; `waveSmoothing` is its
   `noise_reduction`. A running `Process` keeps its old command, so a config
