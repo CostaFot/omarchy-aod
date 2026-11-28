@@ -161,6 +161,18 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   in) make it jump to a random spot around there every minute. Minute ticks are scheduled from epoch time,
   like the shell's own `WallClock`, not `SystemClock`.
 
+## README assets
+
+`assets/` and `preview.png` are recorded on the Asus (portrait, 1440×2560)
+with `gpu-screen-recorder -w HDMI-A-1`, settings driven over IPC, GIFs made
+with ffmpeg (palettegen, sierra2_4a; bayer for the red fade, which is heavy).
+Never record or screenshot DP-1: it's Costa's working screen. The demo track
+is a temporary patch of `trackTitle`/`trackArtist`/`trackArt` in
+`Service.qml` (cover cut from the wallpaper), never real album art; the panel
+was opened on the Asus through a temporary `IpcHandler` in `BarWidget.qml`.
+Revert both and restore the shell.json entry after a shoot. The panel closes
+on any outside click, so a take needs nobody touching the mouse.
+
 ## IPC
 
 `omarchy-shell aod <cmd>`:
