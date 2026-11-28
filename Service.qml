@@ -99,6 +99,14 @@ Item {
   readonly property int fallbackPercent: setting("fallbackPercent", 50, "number")
   // Clock and date opacity.
   readonly property real textOpacity: setting("textOpacity", 0.35, "number")
+  // The clock: "digital" (HH:mm), "stacked" (hours over minutes, like the
+  // bar's vertical clock) or "analog". `accent` draws it in the theme's
+  // accent colour; the date and the rest stay in the text colour.
+  readonly property string clockFace: {
+    var v = setting("clockFace", "digital", "string")
+    return v === "stacked" || v === "analog" ? v : "digital"
+  }
+  readonly property bool accentOn: setting("accent", false, "boolean")
   // Where the clock's centre sits, as a fraction of the screen (0.5 = middle).
   readonly property real clockX: setting("clockX", 0.5, "number")
   readonly property real clockY: setting("clockY", 0.5, "number")
@@ -480,6 +488,34 @@ Item {
     onTriggered: root.tick()
   }
 
+  // A hand of the analog clock: fills the dial and turns about its centre.
+  component Hand: Item {
+    id: hand
+    property real length: 0
+    property real thickness: 0
+    property real angle: 0
+    property color ink: Color.foreground
+    // Off while the screen fades in, so it doesn't sweep from the time it
+    // last showed.
+    property bool animate: false
+    anchors.fill: parent
+    rotation: angle
+    Behavior on rotation {
+      enabled: hand.animate
+      RotationAnimation { duration: Style.duration(400); direction: RotationAnimation.Shortest; easing.type: Easing.OutCubic }
+    }
+    Rectangle {
+      width: hand.thickness
+      // A short tail past the centre, as on a real watch.
+      height: hand.length + hand.thickness * 1.5
+      x: (hand.width - width) / 2
+      y: hand.height / 2 - hand.length
+      radius: width / 2
+      antialiasing: true
+      color: hand.ink
+    }
+  }
+
   // Clock position, as offsets from the centre in fractions of the screen.
   property real offsetX: 0
   property real offsetY: 0
@@ -567,19 +603,123 @@ Item {
           }
 
           Column {
+            id: stack
+            readonly property real unit: Math.min(overlay.width, overlay.height)
+            readonly property color ink: root.accentOn ? Color.accent : Color.foreground
             spacing: Math.round(overlay.width * 0.01)
             opacity: root.textOpacity
             x: Math.max(0, Math.min(overlay.width - width, (root.clockX + root.offsetX) * overlay.width - width / 2))
             y: Math.max(0, Math.min(overlay.height - height, (root.clockY + root.offsetY) * overlay.height - height / 2))
 
             Text {
+              visible: root.clockFace === "digital"
               anchors.horizontalCenter: parent.horizontalCenter
               textFormat: Text.PlainText
-              color: Color.foreground
+              color: stack.ink
               font.family: Style.fontFamily
               font.weight: Font.Light
-              font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.2)
+              font.pixelSize: Math.round(stack.unit * 0.2)
               text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH:mm")
+            }
+
+            // Hours over minutes with a short rule between, the bar's
+            // vertical clock ("HH — mm") at full size. Digits have no
+            // descenders, so the lines overlap their empty font leading.
+            Column {
+              id: stacked
+              readonly property real size: Math.round(stack.unit * 0.18)
+              visible: root.clockFace === "stacked"
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: -Math.round(size * 0.12)
+
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                color: stack.ink
+                font.family: Style.fontFamily
+                font.weight: Font.Light
+                font.pixelSize: stacked.size
+                text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "HH")
+              }
+              Item {
+                width: parent.width
+                height: Math.round(stacked.size * 0.2)
+                Rectangle {
+                  anchors.centerIn: parent
+                  width: Math.round(stacked.size * 0.4)
+                  height: Math.max(2, Math.round(stacked.size * 0.035))
+                  radius: height / 2
+                  color: stack.ink
+                }
+              }
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                color: stack.ink
+                font.family: Style.fontFamily
+                font.weight: Font.Light
+                font.pixelSize: stacked.size
+                text: root.now.toLocaleTimeString(Qt.locale(I18n.formatLocale), "mm")
+              }
+            }
+
+            // Twelve ticks, an hour and a minute hand, no seconds: the screen
+            // only changes once a minute. Drawn as one layer so the hands
+            // don't add up to a brighter spot where they cross at the text
+            // opacity.
+            Item {
+              id: dial
+              readonly property real r: width / 2
+              readonly property real minutes: root.now.getHours() % 12 * 60 + root.now.getMinutes()
+              visible: root.clockFace === "analog"
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: Math.round(stack.unit * 0.42)
+              height: width
+              layer.enabled: visible
+              layer.smooth: true
+
+              Repeater {
+                model: 12
+                Item {
+                  required property int index
+                  readonly property bool quarter: index % 3 === 0
+                  anchors.fill: parent
+                  rotation: index * 30
+                  Rectangle {
+                    width: Math.max(2, Math.round(dial.width * (parent.quarter ? 0.018 : 0.01)))
+                    height: Math.round(dial.width * (parent.quarter ? 0.07 : 0.04))
+                    x: (parent.width - width) / 2
+                    y: 0
+                    radius: width / 2
+                    antialiasing: true
+                    color: stack.ink
+                    opacity: parent.quarter ? 1 : 0.6
+                  }
+                }
+              }
+
+              Hand {
+                length: dial.r * 0.5
+                thickness: Math.max(3, Math.round(dial.width * 0.035))
+                angle: dial.minutes / 2
+                ink: stack.ink
+                animate: veil.opacity >= 1
+              }
+              Hand {
+                length: dial.r * 0.82
+                thickness: Math.max(2, Math.round(dial.width * 0.022))
+                angle: root.now.getMinutes() * 6
+                ink: stack.ink
+                animate: veil.opacity >= 1
+              }
+              Rectangle {
+                anchors.centerIn: parent
+                width: Math.max(6, Math.round(dial.width * 0.055))
+                height: width
+                radius: width / 2
+                antialiasing: true
+                color: stack.ink
+              }
             }
 
             Text {
@@ -588,6 +728,8 @@ Item {
               color: Color.foreground
               font.family: Style.fontFamily
               font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
+              // The dial has no font leading under it to keep the date off.
+              topPadding: root.clockFace === "analog" ? Math.round(stack.unit * 0.03) : 0
               text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
             }
 
@@ -696,10 +838,13 @@ Item {
     function set(key: string, value: string): string {
       var numbers = ["wallpaperOpacity", "textOpacity", "clockX", "clockY",
                      "driftX", "driftY", "dimPercent", "fallbackPercent"]
-      var flags = ["nowPlaying", "soundWave"]
+      var flags = ["nowPlaying", "soundWave", "accent"]
       var v
       if (key === "background") {
         if (value !== "black" && value !== "wallpaper") return "background is black or wallpaper"
+        v = value
+      } else if (key === "clockFace") {
+        if (["digital", "stacked", "analog"].indexOf(value) < 0) return "clockFace is digital, stacked or analog"
         v = value
       } else if (key === "nightMode") {
         if (["off", "night", "always"].indexOf(value) < 0) return "nightMode is off, night or always"
@@ -714,7 +859,7 @@ Item {
         v = Number(value)
         if (!isFinite(v)) return key + " takes a number"
       } else {
-        return "unknown key; one of: background, nightMode, nightFrom, nightTo, " + flags.concat(numbers).join(", ")
+        return "unknown key; one of: background, clockFace, nightMode, nightFrom, nightTo, " + flags.concat(numbers).join(", ")
       }
       var change = {}
       change[key] = v

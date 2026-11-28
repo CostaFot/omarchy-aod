@@ -120,7 +120,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(300))
-    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(560))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(720))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -129,136 +129,170 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function (direction) { root.switchPanel(direction) }
 
-      Column {
-        id: content
-        width: parent.width
-        spacing: Style.space(14)
-
-        PanelSectionHeader {
-          text: strings.t("panel.title")
-          foreground: root.fg
-          fontFamily: root.fontFamily
-        }
+      // Scrolls only on a screen too short for the whole list; otherwise
+      // still, so a slider drag is never taken for a flick.
+      Flickable {
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: content.implicitHeight
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
 
         Column {
+          id: content
           width: parent.width
-          spacing: Style.space(6)
-          Label { text: strings.t("panel.background"); width: parent.width }
-          ButtonGroup {
-            value: root.wallpaper ? "wallpaper" : "black"
-            options: [
-              { value: "black", label: strings.t("panel.black") },
-              { value: "wallpaper", label: strings.t("panel.wallpaper") }
-            ]
+          spacing: Style.space(14)
+
+          PanelSectionHeader {
+            text: strings.t("panel.title")
             foreground: root.fg
             fontFamily: root.fontFamily
-            onChanged: function (v) { root.write("background", v === "black" ? null : v) }
           }
-        }
 
-        // Always there, greyed out on black, so the panel keeps its height.
-        SliderRow {
-          enabled: root.wallpaper
-          opacity: root.wallpaper ? 1 : 0.4
-          label: strings.t("panel.wallpaperOpacity")
-          key: "wallpaperOpacity"
-          value: root.num("wallpaperOpacity", 0.4)
-          minimum: 0.1
-          valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
-        }
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+            Label { text: strings.t("panel.background"); width: parent.width }
+            ButtonGroup {
+              value: root.wallpaper ? "wallpaper" : "black"
+              options: [
+                { value: "black", label: strings.t("panel.black") },
+                { value: "wallpaper", label: strings.t("panel.wallpaper") }
+              ]
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              onChanged: function (v) { root.write("background", v === "black" ? null : v) }
+            }
+          }
 
-        SliderRow {
-          label: strings.t("panel.textOpacity")
-          key: "textOpacity"
-          value: root.num("textOpacity", 0.35)
-          minimum: 0.1
-          valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
-        }
+          // Always there, greyed out on black, so the panel keeps its height.
+          SliderRow {
+            enabled: root.wallpaper
+            opacity: root.wallpaper ? 1 : 0.4
+            label: strings.t("panel.wallpaperOpacity")
+            key: "wallpaperOpacity"
+            value: root.num("wallpaperOpacity", 0.4)
+            minimum: 0.1
+            valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+          }
 
-        // Red like iPhone StandBy's night mode; "At night" shows tonight's hours.
-        Column {
-          width: parent.width
-          spacing: Style.space(6)
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+            Label { text: strings.t("panel.clockFace"); width: parent.width }
+            ButtonGroup {
+              value: root.svc ? root.svc.clockFace : "digital"
+              options: [
+                { value: "digital", label: strings.t("panel.digital") },
+                { value: "stacked", label: strings.t("panel.stacked") },
+                { value: "analog", label: strings.t("panel.analog") }
+              ]
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              onChanged: function (v) { root.write("clockFace", v === "digital" ? null : v) }
+            }
+          }
+
+          ToggleRow {
+            label: strings.t("panel.accent")
+            key: "accent"
+            checked: root.svc ? root.svc.accentOn : false
+          }
+
+          SliderRow {
+            label: strings.t("panel.textOpacity")
+            key: "textOpacity"
+            value: root.num("textOpacity", 0.35)
+            minimum: 0.1
+            valueText: Commons.I18n.formatNumber(Math.round(value * 100)) + "%"
+          }
+
+          // Red like iPhone StandBy's night mode; "At night" shows tonight's hours.
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+            Item {
+              width: parent.width
+              height: redLabel.implicitHeight
+              Label { id: redLabel; text: strings.t("panel.red"); width: parent.width - redHours.width - Style.space(8) }
+              Value {
+                id: redHours
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.nightMode === "night"
+                text: root.svc ? root.svc.nightWindow.from + "–" + root.svc.nightWindow.to : ""
+              }
+            }
+            ButtonGroup {
+              value: root.nightMode
+              options: [
+                { value: "off", label: strings.t("panel.redOff") },
+                { value: "night", label: strings.t("panel.redNight") },
+                { value: "always", label: strings.t("panel.redAlways") }
+              ]
+              foreground: root.fg
+              fontFamily: root.fontFamily
+              onChanged: function (v) { root.write("nightMode", v === "off" ? null : v) }
+            }
+          }
+
+          SliderRow {
+            label: strings.t("panel.clockY")
+            key: "clockY"
+            value: root.num("clockY", 0.5)
+            minimum: 0.1
+            maximum: 0.9
+            valueText: Math.abs(value - 0.5) < 0.001 ? strings.t("panel.middle")
+              : value < 0.5 ? strings.t("panel.higher") : strings.t("panel.lower")
+          }
+
           Item {
             width: parent.width
-            height: redLabel.implicitHeight
-            Label { id: redLabel; text: strings.t("panel.red"); width: parent.width - redHours.width - Style.space(8) }
-            Value {
-              id: redHours
+            height: Math.max(driftLabel.implicitHeight, driftSwitch.implicitHeight)
+            Label {
+              id: driftLabel
+              anchors.verticalCenter: parent.verticalCenter
+              width: parent.width - driftSwitch.width - Style.space(8)
+              text: strings.t("panel.drift")
+            }
+            ToggleSwitch {
+              id: driftSwitch
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
-              visible: root.nightMode === "night"
-              text: root.svc ? root.svc.nightWindow.from + "–" + root.svc.nightWindow.to : ""
+              checked: root.drifting
+              foreground: root.fg
+              onToggled: {
+                if (!root.svc) return
+                root.svc.setSettings(root.drifting
+                  ? { driftX: null, driftY: null }
+                  : { driftX: 0.1, driftY: 0.18 })
+              }
             }
           }
-          ButtonGroup {
-            value: root.nightMode
-            options: [
-              { value: "off", label: strings.t("panel.redOff") },
-              { value: "night", label: strings.t("panel.redNight") },
-              { value: "always", label: strings.t("panel.redAlways") }
-            ]
-            foreground: root.fg
-            fontFamily: root.fontFamily
-            onChanged: function (v) { root.write("nightMode", v === "off" ? null : v) }
+
+          ToggleRow {
+            label: strings.t("panel.nowPlaying")
+            key: "nowPlaying"
+            checked: root.svc ? root.svc.nowPlayingOn : false
           }
-        }
 
-        SliderRow {
-          label: strings.t("panel.clockY")
-          key: "clockY"
-          value: root.num("clockY", 0.5)
-          minimum: 0.1
-          maximum: 0.9
-          valueText: Math.abs(value - 0.5) < 0.001 ? strings.t("panel.middle")
-            : value < 0.5 ? strings.t("panel.higher") : strings.t("panel.lower")
-        }
-
-        Item {
-          width: parent.width
-          height: Math.max(driftLabel.implicitHeight, driftSwitch.implicitHeight)
-          Label {
-            id: driftLabel
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - driftSwitch.width - Style.space(8)
-            text: strings.t("panel.drift")
+          ToggleRow {
+            label: strings.t("panel.soundWave")
+            key: "soundWave"
+            checked: root.svc ? root.svc.soundWaveOn : false
           }
-          ToggleSwitch {
-            id: driftSwitch
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            checked: root.drifting
-            foreground: root.fg
-            onToggled: {
-              if (!root.svc) return
-              root.svc.setSettings(root.drifting
-                ? { driftX: null, driftY: null }
-                : { driftX: 0.1, driftY: 0.18 })
-            }
+
+          SliderRow {
+            label: strings.t("panel.dimPercent")
+            key: "dimPercent"
+            value: root.num("dimPercent", 1)
+            minimum: 1
+            maximum: 100
+            step: 1
+            integer: true
+            valueText: Commons.I18n.formatNumber(Math.round(value)) + "%"
           }
-        }
-
-        ToggleRow {
-          label: strings.t("panel.nowPlaying")
-          key: "nowPlaying"
-          checked: root.svc ? root.svc.nowPlayingOn : false
-        }
-
-        ToggleRow {
-          label: strings.t("panel.soundWave")
-          key: "soundWave"
-          checked: root.svc ? root.svc.soundWaveOn : false
-        }
-
-        SliderRow {
-          label: strings.t("panel.dimPercent")
-          key: "dimPercent"
-          value: root.num("dimPercent", 1)
-          minimum: 1
-          maximum: 100
-          step: 1
-          integer: true
-          valueText: Commons.I18n.formatNumber(Math.round(value)) + "%"
         }
       }
     }
