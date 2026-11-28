@@ -5,11 +5,14 @@ a phone-style always-on display: black layer, dim clock and date, backlight
 down over DDC/CI. Built for the Asus on the side (`HDMI-A-1`), works on any.
 
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
+- `NotificationFeed.qml` — reads the shell's notification files for the
+  unread icons and edge lighting; used by `Service.qml`.
 - `BarWidget.qml` — monitor icon in each bar; left click toggles the monitor
   that bar is on (`QsWindow.window.screen.name`), right click opens the panel.
 - `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper,
   clock face, accent colour, clock brightness, red (off / at night / always),
-  clock height, drift on/off, now playing, sound wave, backlight while on. The
+  clock height, drift on/off, now playing, sound wave, unread notification
+  icons, edge lighting, backlight while on. The
   list sits in a `Flickable` that scrolls only when the screen is too short. IPC target
   `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
@@ -25,8 +28,9 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 
 ## How it works
 
-- State is per monitor, keyed by connector: `{ active, dimmed, saved }`
-  (overlay up, backlight last asked to go down, percent to restore). Several
+- State is per monitor, keyed by connector: `{ active, dimmed, saved, since }`
+  (overlay up, backlight last asked to go down, percent to restore, when it
+  last came on). Several
   monitors can be on at once.
 - One `PanelWindow` per screen (`Variants` over `Quickshell.screens`) on the
   `WlrLayer.Overlay` layer, mapped only while that monitor is active. It takes
@@ -56,7 +60,8 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
 - Settings are inline keys on the plugin's bar entry in `shell.json`
   (`background`, `wallpaperOpacity`, `dimPercent`, `fallbackPercent`,
   `textOpacity`, `clockFace`, `accent`, `nightMode`, `nightFrom`, `nightTo`,
-  `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`, `soundWave`), read like Clippy reads its own:
+  `clockX`, `clockY`, `driftX`, `driftY`, `nowPlaying`, `soundWave`,
+  `notificationIcons`, `edgeLighting`), read like Clippy reads its own:
   `shell.shellConfig`, else the 4.0.3 facade's `shell.barConfig` (property
   `configEntry`; `entry(name)` is the per-monitor state, don't reuse the name).
   Writes go through `setSettings()` → `shell.updateEntryInline`, which replaces
@@ -95,6 +100,31 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   up to a brighter spot where they cross at the text opacity; the hands sweep
   to the new minute only once the screen is fully up. `accent` draws the clock
   in the theme's accent colour, the date and the rest stay in the text colour.
+- Notifications: the shell gives plugins nothing about them but Do Not
+  Disturb, so `NotificationFeed.qml` watches the daemon's own files,
+  `~/.local/state/omarchy/notifications/live.json` (cards on screen) and
+  `history.json` (closed cards with `closed_reason`), rewritten within 250 ms
+  of a change. Only sender and time are used, never the text. Watched only
+  while a screen is on and one of the two settings is.
+- Unread icons (`notificationIcons`, off by default): one per app
+  (`groupKey`), newest first, at most six, for notifications since that
+  monitor came on (`since`) that weren't dismissed, clicked or withdrawn
+  (`dismissed`, `activated`, `closed`). Expired and silenced count as unread:
+  every toast expires after a few seconds whether anyone saw it or not. The
+  icon is found like the daemon's cards find it (icon theme by `appIcon`,
+  `source`, `app`, then a desktop entry), plus a match on the entry's `Name`,
+  since senders give the visible name ("Brave", "Claude") and
+  `heuristicLookup` only tries ids and window classes. No icon: the sender's
+  glyph (Omarchy's at U+E900+ in the `omarchy` font), else its first letter.
+- Edge lighting (`edgeLighting`, off by default): a card that wasn't in
+  `live.json` at the last read (and is under a minute old, so restored cards
+  don't count) pulses the edges of every screen that is on, about 4 s.
+  Silenced cards go straight to history, so Do Not Disturb keeps it dark; a
+  critical one that bypasses DnD still lights it. Colour: the most vivid of
+  `ColorQuantizer`'s colours from the app's icon, else the theme accent.
+  The quantizer only reads files, not `image://icon/` URLs, so a themed icon
+  is first found on disk (hicolor, then any theme). Cached per app while the
+  feed runs. Inside `face`, so it turns red at night.
 - The clock's centre sits at `clockX`, `clockY` (fractions of the screen, 0.5
   each), clamped inside it. `driftX`, `driftY` (0 by default: IPS doesn't burn
   in) make it jump to a random spot around there every minute. Minute ticks are scheduled from epoch time,

@@ -120,7 +120,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(300))
-    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(720))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(820))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -281,6 +281,18 @@ Panel {
             label: strings.t("panel.soundWave")
             key: "soundWave"
             checked: root.svc ? root.svc.soundWaveOn : false
+          }
+
+          ToggleRow {
+            label: strings.t("panel.notificationIcons")
+            key: "notificationIcons"
+            checked: root.svc ? root.svc.notificationIconsOn : false
+          }
+
+          ToggleRow {
+            label: strings.t("panel.edgeLighting")
+            key: "edgeLighting"
+            checked: root.svc ? root.svc.edgeLightingOn : false
           }
 
           SliderRow {

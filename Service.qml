@@ -123,6 +123,11 @@ Item {
   // that moves with whatever comes out of the speakers.
   readonly property bool nowPlayingOn: setting("nowPlaying", false, "boolean")
   readonly property bool soundWaveOn: setting("soundWave", false, "boolean")
+  // Notifications: icons of the apps with unread ones under the date (Pixel),
+  // and the screen's edges glowing in the app's colour when one lands
+  // (Samsung's edge lighting).
+  readonly property bool notificationIconsOn: setting("notificationIcons", false, "boolean")
+  readonly property bool edgeLightingOn: setting("edgeLighting", false, "boolean")
   readonly property string wallpaperLink: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/current/background"
   // Red at night, like iPhone StandBy: "off", "night" or "always". Night is
   // `nightFrom` to `nightTo` ("HH:MM") when both are set, else Sunset Night
@@ -136,11 +141,13 @@ Item {
   readonly property color nightColor: "#ff2015"
 
   // --- State ------------------------------------------------------------
-  // Per monitor, keyed by connector name: { active, dimmed, saved }.
+  // Per monitor, keyed by connector name: { active, dimmed, saved, since }.
   //   active  the overlay is up
   //   dimmed  the backlight was last asked to go down; DDC follows `active`
   //           whenever the two differ, and a failed call is not retried
   //   saved   brightness percent to restore, -1 = unknown
+  //   since   when the overlay last came on (epoch seconds): notifications
+  //           from then on count as unread on it
   // Reassigned on every change so bindings see it.
   property var monitors: ({})
   property bool loaded: false
@@ -155,7 +162,7 @@ Item {
 
   function entry(name) {
     var e = monitors[name]
-    return e ? e : { active: false, dimmed: false, saved: -1 }
+    return e ? e : { active: false, dimmed: false, saved: -1, since: 0 }
   }
 
   function isActive(name) {
@@ -185,7 +192,7 @@ Item {
   function setActive(name, value) {
     if (!name || (value && !present(name))) return false
     if (isActive(name) === value) return value
-    update(name, { active: value })
+    update(name, value ? { active: true, since: Date.now() / 1000 } : { active: false })
     persist()
     reconcileBacklight()
     return value
@@ -296,7 +303,9 @@ Item {
             next[name] = {
               active: e.active === true,
               dimmed: e.dimmed === true,
-              saved: typeof e.saved === "number" ? e.saved : -1
+              saved: typeof e.saved === "number" ? e.saved : -1,
+              // A state file from before `since` existed: from now.
+              since: typeof e.since === "number" ? e.since : Date.now() / 1000
             }
           }
         }
@@ -409,6 +418,35 @@ Item {
       }
       root.bars = out
     }
+  }
+
+  // --- Notifications ---------------------------------------------------------
+  // Read from the shell's notification files (NotificationFeed.qml), only
+  // while a screen is on and one of the two is wanted.
+  NotificationFeed {
+    id: notes
+    enabled: root.anyActive && (root.notificationIconsOn || root.edgeLightingOn)
+    onArrived: function (row) {
+      if (!root.edgeLightingOn) return
+      var known = notes.colorFor(row)
+      root.glowFor = notes.appId(row)
+      root.glowColor = known ? known : Color.accent
+      // Worked out in well under the fade-in; the glow takes the colour
+      // when it comes.
+      if (known === undefined) notes.lookUpColor(row)
+      root.glowed()
+    }
+    onColorsChanged: if (root.glowFor !== "" && colors[root.glowFor]) root.glowColor = colors[root.glowFor]
+  }
+  // The colour of the glow: the app's, else the theme's accent.
+  property color glowColor: Color.accent
+  property string glowFor: ""
+  signal glowed()
+
+  // Up to six apps with unread notifications on a monitor that is on.
+  function unreadFor(name) {
+    var e = monitors[name]
+    return e && e.active && notificationIconsOn ? notes.unreadSince(e.since || 0, 6) : []
   }
 
   // --- Night ---------------------------------------------------------------
@@ -733,6 +771,63 @@ Item {
               text: root.now.toLocaleDateString(Qt.locale(I18n.formatLocale), "dddd d MMMM")
             }
 
+            // Apps with notifications since the screen came on that nobody
+            // has dismissed or clicked, newest first: the icon the shell's
+            // cards would show, else the sender's glyph or first letter.
+            Row {
+              id: unread
+              readonly property real size: Math.round(stack.unit * 0.045)
+              readonly property var apps: root.unreadFor(overlay.modelData.name)
+              visible: apps.length > 0
+              anchors.horizontalCenter: parent.horizontalCenter
+              topPadding: Math.round(size * 0.5)
+              spacing: Math.round(size * 0.5)
+
+              Repeater {
+                model: unread.apps
+
+                Item {
+                  id: appIcon
+                  required property var modelData
+                  readonly property string glyph: String(modelData.glyph || "")
+                  width: unread.size
+                  height: width
+
+                  Image {
+                    id: iconImage
+                    anchors.fill: parent
+                    source: notes.iconUrl(appIcon.modelData)
+                    sourceSize: Qt.size(width * 2, height * 2)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    visible: status === Image.Ready
+                  }
+
+                  Rectangle {
+                    anchors.fill: parent
+                    visible: iconImage.status !== Image.Ready
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: appIcon.glyph ? 0 : Math.max(1, Math.round(width * 0.06))
+                    border.color: Color.foreground
+
+                    Text {
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      color: Color.foreground
+                      // Omarchy's own marks sit at U+E900 and up, in its icon
+                      // font; below that the glyph is a Nerd Font one.
+                      font.family: appIcon.glyph && appIcon.glyph.codePointAt(0) >= 0xe900 && appIcon.glyph.codePointAt(0) <= 0xe9ff
+                        ? "omarchy" : Style.fontFamily
+                      font.weight: Font.DemiBold
+                      font.pixelSize: Math.round(appIcon.width * (appIcon.glyph ? 0.8 : 0.5))
+                      text: appIcon.glyph || String(appIcon.modelData.source || appIcon.modelData.app || "?").charAt(0).toUpperCase()
+                    }
+                  }
+                }
+              }
+            }
+
             // Now playing: cover and two lines, static (no scrolling text).
             Row {
               id: nowPlaying
@@ -811,6 +906,52 @@ Item {
               }
             }
           }
+
+          // Edge lighting: when a notification lands, the edges glow in the
+          // app's colour, pulse once and fade, about four seconds, and the
+          // screen stays as it was. A wide border blurred into a soft band,
+          // half of it past the screen's edge, under a thin sharp line.
+          Item {
+            id: glow
+            anchors.fill: parent
+            opacity: 0
+            visible: opacity > 0
+            property color tint: root.glowColor
+            Behavior on tint { ColorAnimation { duration: Style.duration(200) } }
+
+            Rectangle {
+              anchors.fill: parent
+              color: "transparent"
+              border.width: Math.round(stack.unit * 0.03)
+              border.color: glow.tint
+              layer.enabled: glow.visible
+              layer.effect: MultiEffect {
+                blurEnabled: true
+                blur: 1
+                blurMax: 64
+              }
+            }
+            Rectangle {
+              anchors.fill: parent
+              color: "transparent"
+              border.width: Math.max(2, Math.round(stack.unit * 0.003))
+              border.color: Qt.lighter(glow.tint, 1.3)
+              opacity: 0.8
+            }
+
+            SequentialAnimation {
+              id: pulse
+              NumberAnimation { target: glow; property: "opacity"; to: 1; duration: 350; easing.type: Easing.OutCubic }
+              NumberAnimation { target: glow; property: "opacity"; to: 0.35; duration: 700; easing.type: Easing.InOutSine }
+              NumberAnimation { target: glow; property: "opacity"; to: 1; duration: 700; easing.type: Easing.InOutSine }
+              PauseAnimation { duration: 700 }
+              NumberAnimation { target: glow; property: "opacity"; to: 0; duration: 1400; easing.type: Easing.InCubic }
+            }
+            Connections {
+              target: root
+              function onGlowed() { if (overlay.shown) pulse.restart() }
+            }
+          }
         }
 
         // Swallows clicks so nothing underneath is touched by accident; the
@@ -829,16 +970,21 @@ Item {
     target: "aod"
 
     function status(): string {
+      var unread = ({})
+      for (var name in root.monitors)
+        if (root.monitors[name].active)
+          unread[name] = root.unreadFor(name).map(function (row) { return notes.appId(row) })
       return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound,
                               night: { mode: root.nightMode, from: root.nightWindow.from, to: root.nightWindow.to,
-                                       source: root.nightWindow.source, red: root.redNow } })
+                                       source: root.nightWindow.source, red: root.redNow },
+                              notifications: { watching: notes.enabled, unread: unread, colors: notes.colors } })
     }
     // The settings the panel edits, by shell.json key: `set textOpacity 0.5`,
     // `set background wallpaper`; `unset` puts the default back.
     function set(key: string, value: string): string {
       var numbers = ["wallpaperOpacity", "textOpacity", "clockX", "clockY",
                      "driftX", "driftY", "dimPercent", "fallbackPercent"]
-      var flags = ["nowPlaying", "soundWave", "accent"]
+      var flags = ["nowPlaying", "soundWave", "accent", "notificationIcons", "edgeLighting"]
       var v
       if (key === "background") {
         if (value !== "black" && value !== "wallpaper") return "background is black or wallpaper"

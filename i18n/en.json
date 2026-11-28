@@ -23,5 +23,7 @@
   "panel.drift": "Move the clock every minute",
   "panel.dimPercent": "Backlight while on",
   "panel.nowPlaying": "Now playing",
-  "panel.soundWave": "Sound wave"
+  "panel.soundWave": "Sound wave",
+  "panel.notificationIcons": "Unread notification icons",
+  "panel.edgeLighting": "Edge lighting"
 }

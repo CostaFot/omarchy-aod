@@ -49,6 +49,8 @@ The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand e
 - `driftX`, `driftY` — how far the clock jumps every minute (0, 0).
 - `nowPlaying` — cover, title and artist of what's playing (false).
 - `soundWave` — bars that move with the sound (false). Real spectrum with `cava` installed, overall loudness without.
+- `notificationIcons` — icons of the apps with notifications since the screen went black that you haven't dismissed or clicked (false).
+- `edgeLighting` — the edges glow in the app's colour when a notification arrives (false). Stays dark under Do Not Disturb.
 - `dimPercent` — backlight while on (1).
 - `fallbackPercent` — brightness to restore if the old value got lost (50).
 
@@ -58,3 +60,4 @@ The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand e
 - 1% is as low as Omarchy's brightness helper goes.
 - A monitor switched to another input while it's on stays at 1% until it comes back.
 - Brave reports one player for all its tabs, so now playing can show the wrong tab.
+- Notification icons can't tell whether you saw a toast on another monitor; only a dismiss or a click clears one.
