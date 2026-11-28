@@ -12,7 +12,7 @@ Sound keeps playing.
 omarchy plugin add https://github.com/CostaFot/omarchy-aod --enable
 ```
 
-A monitor icon appears in every bar. Click it and that bar's monitor goes dark. Esc on the focused screen or a double-click brings it back. Single clicks on the black do nothing, and it stays on through a reboot.
+A monitor icon appears in every bar. Click it to black out that bar's monitor, right-click for settings. Esc on the focused screen or a double-click brings it back. Single clicks on the black do nothing, and it stays on through a reboot.
 
 Remove with `omarchy plugin remove costafot.aod`.
 
@@ -28,20 +28,27 @@ o.bind("SUPER + ALT + D", "Always-on display", "omarchy-shell aod toggle")
 omarchy-shell aod toggle                   # focused monitor, also: enable / disable
 omarchy-shell aod toggleMonitor HDMI-A-1   # a named monitor
 omarchy-shell aod disableAll
+omarchy-shell aod set textOpacity 0.5      # also: unset <key>
 omarchy-shell aod status
 ```
 
 ## Configuration
 
-Properties at the top of `Service.qml` (restart the shell to apply, `omarchy-restart-shell`):
+The panel writes to the plugin's entry in `~/.config/omarchy/shell.json`. Hand edits there need a shell restart (`omarchy-restart-shell`).
 
+- `background` — `black` or `wallpaper` (black).
+- `wallpaperOpacity` — how much of the wallpaper shows (0.4).
+- `textOpacity` — clock and date brightness (0.35).
+- `clockX`, `clockY` — clock position, 0 to 1 across and down (0.5, 0.5).
+- `driftX`, `driftY` — how far the clock jumps every minute (0, 0).
+- `nowPlaying` — cover, title and artist of what's playing (false).
+- `soundWave` — bars that move with the sound (false). Real spectrum with `cava` installed, overall loudness without.
 - `dimPercent` — backlight while on (1).
 - `fallbackPercent` — brightness to restore if the old value got lost (50).
-- `textOpacity` — clock and date opacity (0.35).
-- `driftX`, `driftY` — how far the clock moves every minute (0.1, 0.18).
 
 ## Limitations
 
 - The backlight needs DDC/CI. Without it the screen still goes black, but an IPS panel glows.
 - 1% is as low as Omarchy's brightness helper goes.
 - A monitor switched to another input while it's on stays at 1% until it comes back.
+- Brave reports one player for all its tabs, so now playing can show the wrong tab.
