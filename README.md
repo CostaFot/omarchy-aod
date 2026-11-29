@@ -12,7 +12,7 @@ Sound keeps playing.
 omarchy plugin add https://github.com/CostaFot/omarchy-aod --enable
 ```
 
-A monitor icon appears in every bar. Click it to black out that bar's monitor, right-click for settings. Esc on the focused screen or a double-click brings it back. Single clicks on the black do nothing, and it stays on through a reboot.
+An icon of a screen with a clock appears in every bar. Click it to black out that bar's monitor, right-click for settings. Esc on the focused screen or a double-click brings it back. Single clicks on the black do nothing, and it stays on through a reboot.
 
 To toggle the focused monitor from a key, in `~/.config/hypr/bindings.lua`:
 

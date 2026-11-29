@@ -12,8 +12,11 @@ surface. The local `CLAUDE.md` that points here is git-excluded
 - `Service.qml` — all the logic; runs inside `omarchy-shell` (`keepLoaded`).
 - `NotificationFeed.qml` — reads the shell's notification files for the
   unread icons and edge lighting; used by `Service.qml`.
-- `BarWidget.qml` — monitor icon in each bar; left click toggles the monitor
-  that bar is on (`QsWindow.window.screen.name`), right click opens the panel.
+- `BarWidget.qml` — a screen with clock hands in each bar, one even-odd
+  `Shape` path through `BarIconButton.iconComponent` (Omarchy's own display
+  widget, right next to it, already uses the monitor glyph; an "AOD" text
+  label read as "AOO" at caption size); left click toggles the monitor that
+  bar is on (`QsWindow.window.screen.name`), right click opens the panel.
 - `Panel.qml` — settings popup (`KeyboardPanel`): background, wallpaper,
   clock face, accent colour, clock brightness, red (off / at night / always),
   clock height, drift on/off, now playing, sound wave, unread notification
