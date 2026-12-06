@@ -170,8 +170,8 @@ Item {
   // --- State ------------------------------------------------------------
   // Per monitor, keyed by connector name: { active, dimmed, saved, since }.
   //   active  the overlay is up
-  //   dimmed  the backlight was last asked to go down; DDC follows `active`
-  //           whenever the two differ, and a failed call is not retried
+  //   dimmed  the backlight is down, as far as DDC last said; it follows
+  //           `active` whenever the two differ
   //   saved   brightness percent to restore, -1 = unknown
   //   since   when the overlay last came on (epoch seconds): notifications
   //           from then on count as unread on it
@@ -219,6 +219,7 @@ Item {
   function setActive(name, value) {
     if (!name || (value && !present(name))) return false
     if (isActive(name) === value) return value
+    setFailure(name, null)
     update(name, value ? { active: true, since: Date.now() / 1000 } : { active: false })
     persist()
     reconcileBacklight()
@@ -244,11 +245,35 @@ Item {
   // --- Backlight ---------------------------------------------------------
   // One DDC call at a time, each about a second: take the first present
   // monitor whose backlight doesn't match its overlay, then look again.
+  // `dimmed` changes before the call so the next look doesn't repeat it, and
+  // goes back if the call fails. A failed monitor is tried again after 5, 10
+  // and 20 s, then left alone until it is toggled or comes back (a monitor
+  // without DDC would otherwise be asked forever).
+  readonly property int ddcRetries: 3
+  // Per monitor, not persisted: { count, at } (failed calls in a row, epoch
+  // ms of the next try).
+  property var ddcFailures: ({})
+
+  function setFailure(name, f) {
+    var next = Object.assign({}, ddcFailures)
+    if (f) next[name] = f
+    else delete next[name]
+    ddcFailures = next
+  }
+
   function reconcileBacklight() {
     if (!loaded || ddc.running) return
+    var now = Date.now()
+    var wait = -1
     for (var name in monitors) {
       var e = monitors[name]
       if (e.dimmed === e.active || !present(name)) continue
+      var f = ddcFailures[name]
+      if (f && f.count > ddcRetries) continue
+      if (f && f.at > now) {
+        if (wait < 0 || f.at - now < wait) wait = f.at - now
+        continue
+      }
       update(name, { dimmed: e.active })
       ddc.monitor = name
       if (e.active) {
@@ -264,6 +289,15 @@ Item {
       ddc.running = true
       return
     }
+    if (wait >= 0) {
+      ddcRetry.interval = wait + 50
+      ddcRetry.restart()
+    }
+  }
+
+  Timer {
+    id: ddcRetry
+    onTriggered: root.reconcileBacklight()
   }
 
   Process {
@@ -272,12 +306,22 @@ Item {
     property string monitor: ""
     stdout: StdioCollector { id: ddcOut }
     onExited: function (code) {
-      if (mode === "dim" && code === 0) {
+      if (mode === "dim") {
+        // The read can succeed when the write fails: that is still the value
+        // to restore. Already dim (a state file lost mid-session, or a write
+        // that worked but failed): keep the old one.
         var before = parseInt(ddcOut.text.trim().split("\n")[0])
-        // Already dim (a state file lost mid-session): keep the old value.
         if (before > root.dimPercent) root.update(monitor, { saved: before })
-      } else if (mode === "restore" && code === 0) {
-        root.update(monitor, { saved: -1 })
+      }
+      if (code === 0) {
+        if (mode === "restore") root.update(monitor, { saved: -1 })
+        root.setFailure(monitor, null)
+      } else {
+        root.update(monitor, { dimmed: mode === "restore" })
+        var count = (root.ddcFailures[monitor] ? root.ddcFailures[monitor].count : 0) + 1
+        root.setFailure(monitor, { count: count, at: Date.now() + 5000 * Math.pow(2, count - 1) })
+        if (count > root.ddcRetries)
+          console.warn("costafot.aod: DDC " + mode + " failed " + count + " times on " + monitor + ", giving up until it is toggled")
       }
       mode = ""
       root.persist()
@@ -290,6 +334,8 @@ Item {
   // so its brightness is put back a few seconds after it returns.
   function screensChanged() {
     if (!loaded) return
+    // A monitor that comes back gets its retries again.
+    ddcFailures = ({})
     var changed = false
     for (var name in monitors) {
       if (monitors[name].active && !present(name)) {
@@ -359,7 +405,12 @@ Item {
   }
   readonly property string trackTitle: player ? (player.trackTitle || "") : ""
   readonly property string trackArtist: player ? (player.trackArtist || "") : ""
-  readonly property string trackArt: player ? (player.trackArtUrl || "") : ""
+  // Local files only: browsers hand over a cached file:// copy, but some
+  // players (Spotify) give an https:// URL, and the shell must not fetch it.
+  readonly property string trackArt: {
+    var url = player ? (player.trackArtUrl || "") : ""
+    return url.indexOf("file://") === 0 ? url : ""
+  }
 
   // Elapsed and total, in seconds, for the time readout. MPRIS doesn't push
   // the position as it moves, but reading it gives the current one, so it
@@ -1429,7 +1480,8 @@ Item {
       for (var name in root.monitors)
         if (root.monitors[name].active)
           unread[name] = root.unreadFor(name).map(function (row) { return notes.appId(row) })
-      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, settings: root.settings, cava: root.cavaFound,
+      return JSON.stringify({ focused: root.focusedName(), monitors: root.monitors, ddcFailures: root.ddcFailures,
+                              settings: root.settings, cava: root.cavaFound,
                               wave: { style: root.waveStyle, bars: root.waveBars, cava: cava.running, scope: scopeReader.running },
                               track: { position: root.trackPosition, length: root.trackLength, format: root.trackFormat },
                               night: { mode: root.nightMode, from: root.nightWindow.from, to: root.nightWindow.to,

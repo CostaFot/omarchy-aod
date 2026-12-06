@@ -59,8 +59,12 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   second each. On: read the current percent, save it, set `dimPercent` (1, the
   helper's floor). Off: restore the saved value, or `fallbackPercent` (50) when
   it is unknown. `reconcileBacklight()` takes the first present monitor whose
-  `dimmed` differs from `active`, sets `dimmed` before the call so a failure is
-  not retried in a loop, and looks again when the call exits.
+  `dimmed` differs from `active`, sets `dimmed` before the call so the next
+  look doesn't repeat it, and looks again when the call exits. A failed call
+  puts `dimmed` back and is tried again after 5, 10 and 20 s, then left alone
+  until the monitor is toggled or the screens change, so a monitor without DDC
+  isn't asked forever (marketplace review of 79f62b3: a failed restore used to
+  be saved as done and left the screen at 1%). `ddcFailures` in `status`.
 - State lives in `~/.local/state/costafot-aod.json`. Monitors keep their own
   brightness through a shell restart or a reboot, so on load the overlays come
   back with the values to restore.
@@ -95,7 +99,10 @@ hot-reload reliably on this box: after editing QML, `omarchy restart shell`.
   pause is ignored. Flips on the minute tick, 3 s fade while the screen is
   up, instant at turn-on. `status` reports the window and its source.
 - Now playing (`nowPlaying`, off by default): cover, title and artist of the
-  first MPRIS player that is playing, static text. Brave reports one player
+  first MPRIS player that is playing, static text. The cover loads only from a
+  `file://` art URL (browsers hand over a cached copy); an `https://` one, as
+  Spotify gives, is dropped so the shell never makes a network request
+  (marketplace review of 79f62b3). Brave reports one player
   for the whole browser and gives it to the last tab that played, so an X video
   can replace the YouTube tab there.
 - Under it (COS-364): `trackTime` (on by default) draws elapsed and total in
@@ -192,4 +199,4 @@ on any outside click, so a take needs nobody touching the mouse.
 | `toggleMonitor <connector>` | a named monitor, e.g. `HDMI-A-1` |
 | `disableAll` | every monitor that is on |
 | `set <key> <value>`, `unset <key>` | a setting, as the panel writes it |
-| `status` | JSON: the focused monitor and the per-monitor state |
+| `status` | JSON: the focused monitor, the per-monitor state and DDC failures |
