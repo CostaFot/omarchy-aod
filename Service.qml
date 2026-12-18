@@ -7,6 +7,7 @@ import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 
 // Always-on display for any monitor. On demand it covers a screen with a
 // black layer showing a dim clock and date, and turns that monitor's
@@ -641,7 +642,7 @@ Item {
       if (!root.edgeLightingOn) return
       var known = notes.colorFor(row)
       root.glowFor = notes.appId(row)
-      root.glowColor = known ? known : Color.accent
+      root.glowColor = known ? known : Commons.Color.accent
       // Worked out in well under the fade-in; the glow takes the colour
       // when it comes.
       if (known === undefined) notes.lookUpColor(row)
@@ -650,7 +651,7 @@ Item {
     onColorsChanged: if (root.glowFor !== "" && colors[root.glowFor]) root.glowColor = colors[root.glowFor]
   }
   // The colour of the glow: the app's, else the theme's accent.
-  property color glowColor: Color.accent
+  property color glowColor: Commons.Color.accent
   property string glowFor: ""
   signal glowed()
 
@@ -743,7 +744,7 @@ Item {
     property real length: 0
     property real thickness: 0
     property real angle: 0
-    property color ink: Color.foreground
+    property color ink: Commons.Color.foreground
     // Off while the screen fades in, so it doesn't sweep from the time it
     // last showed.
     property bool animate: false
@@ -771,7 +772,7 @@ Item {
     id: digits
     property string text: ""
     property real size: 20
-    property color ink: Color.foreground
+    property color ink: Commons.Color.foreground
     readonly property real stroke: Math.max(1, Math.round(size * 0.11))
     readonly property real gap: Math.max(0.5, stroke * 0.25)
     spacing: Math.round(size * 0.14)
@@ -916,7 +917,7 @@ Item {
           Column {
             id: stack
             readonly property real unit: Math.min(overlay.width, overlay.height)
-            readonly property color ink: root.accentOn ? Color.accent : Color.foreground
+            readonly property color ink: root.accentOn ? Commons.Color.accent : Commons.Color.foreground
             spacing: Math.round(overlay.width * 0.01)
             opacity: root.textOpacity
             x: Math.max(0, Math.min(overlay.width - width, (root.clockX + root.offsetX) * overlay.width - width / 2))
@@ -1036,7 +1037,7 @@ Item {
             Text {
               anchors.horizontalCenter: parent.horizontalCenter
               textFormat: Text.PlainText
-              color: Color.foreground
+              color: Commons.Color.foreground
               font.family: Style.fontFamily
               font.pixelSize: Math.round(Math.min(overlay.width, overlay.height) * 0.035)
               // The dial has no font leading under it to keep the date off.
@@ -1082,12 +1083,12 @@ Item {
                     radius: width / 2
                     color: "transparent"
                     border.width: appIcon.glyph ? 0 : Math.max(1, Math.round(width * 0.06))
-                    border.color: Color.foreground
+                    border.color: Commons.Color.foreground
 
                     Text {
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
-                      color: Color.foreground
+                      color: Commons.Color.foreground
                       // Omarchy's own marks sit at U+E900 and up, in its icon
                       // font; below that the glyph is a Nerd Font one.
                       font.family: appIcon.glyph && appIcon.glyph.codePointAt(0) >= 0xe900 && appIcon.glyph.codePointAt(0) <= 0xe9ff
@@ -1133,7 +1134,7 @@ Item {
                   id: titleText
                   width: nowPlaying.textWidth
                   textFormat: Text.PlainText
-                  color: Color.foreground
+                  color: Commons.Color.foreground
                   font.family: Style.fontFamily
                   font.pixelSize: Math.round(nowPlaying.unit * 0.85)
                   elide: Text.ElideRight
@@ -1144,7 +1145,7 @@ Item {
                   width: nowPlaying.textWidth
                   visible: text !== ""
                   textFormat: Text.PlainText
-                  color: Color.foreground
+                  color: Commons.Color.foreground
                   opacity: 0.7
                   font.family: Style.fontFamily
                   font.pixelSize: Math.round(nowPlaying.unit * 0.7)
@@ -1173,7 +1174,7 @@ Item {
                       width: parent.width
                       height: Math.max(2, Math.round(nowPlaying.unit * 0.08))
                       radius: height / 2
-                      color: Color.foreground
+                      color: Commons.Color.foreground
                       opacity: 0.25
                     }
                     Rectangle {
@@ -1181,7 +1182,7 @@ Item {
                       width: parent.width * Math.min(1, root.trackPosition / Math.max(root.trackLength, 1))
                       height: Math.max(2, Math.round(nowPlaying.unit * 0.08))
                       radius: height / 2
-                      color: Color.foreground
+                      color: Commons.Color.foreground
                     }
                   }
                   Segments { id: total; visible: trackTime.known; size: trackTime.digit; text: root.clockText(root.trackLength) }
@@ -1191,7 +1192,7 @@ Item {
                   width: nowPlaying.textWidth
                   visible: root.trackInfoOn && text !== ""
                   textFormat: Text.PlainText
-                  color: Color.foreground
+                  color: Commons.Color.foreground
                   opacity: 0.7
                   font.family: Style.fontFamily
                   font.pixelSize: Math.round(nowPlaying.unit * 0.55)
@@ -1209,7 +1210,7 @@ Item {
               readonly property real unit: Math.min(overlay.width, overlay.height) * 0.035
               readonly property int count: root.waveBars
               readonly property real barWidth: Math.max(1, Math.round(unit * 0.16 * 48 / count))
-              readonly property color ink: root.waveColor === "accent" ? Color.accent : Color.foreground
+              readonly property color ink: root.waveColor === "accent" ? Commons.Color.accent : Commons.Color.foreground
               visible: root.soundWaveOn && root.player !== null
               anchors.horizontalCenter: parent.horizontalCenter
               width: (count * 2 - 1) * barWidth
@@ -1319,7 +1320,7 @@ Item {
                   var ramped = root.waveColor === "ramp"
                   var paint = ramped ? ramp(ctx, style === "scope") : String(wave.ink)
                   // Winamp's caps were a light grey over the coloured bars.
-                  var capPaint = ramped ? String(Color.foreground) : paint
+                  var capPaint = ramped ? String(Commons.Color.foreground) : paint
                   var bw = wave.barWidth
                   var pitch = bw * 2
                   ctx.fillStyle = paint

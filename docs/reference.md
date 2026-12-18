@@ -27,6 +27,12 @@ surface. The local `CLAUDE.md` that points here is git-excluded
   list sits in a `Flickable` that scrolls only when the screen is too short. IPC target
   `costafot.aod` (`open`/`close`/`toggle`) comes from the `Panel` base.
 - `i18n/en.json` — tooltip strings.
+- Theme colours are always `Commons.Color.*` (`import qs.Commons as Commons`
+  next to the plain `import qs.Commons`, as the shell's own `Ui/Button.qml`
+  does). From Qt 6.12 a bare `Color` next to `import QtQuick` is QtQuick's own
+  type, so `Color.foreground` is `undefined` (checked offscreen on Qt 6.12.1).
+  `Style` and `I18n` are not shadowed and stay plain. Marketplace compat flag
+  `qt612-unqualified-color` on cc57be3, fixed in 0.1.1 (COS-375).
 - Board: Linear project `omarchy-aod` (team COS, label `omarchy`); first issue COS-354.
 
 ## Installed as

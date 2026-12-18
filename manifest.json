@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "costafot.aod",
   "name": "Always-On Display",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "CostaFot",
   "license": "MIT",
   "description": "Blacks out a monitor with a dim clock and the date, like a phone's always-on display, and drops its backlight to 1%.",

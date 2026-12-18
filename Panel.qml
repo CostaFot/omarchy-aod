@@ -17,7 +17,7 @@ Panel {
   readonly property var barIdentity: hostWidget || root
   readonly property var svc: hostWidget ? hostWidget.svc : null
 
-  readonly property color fg: bar ? bar.foreground : Color.foreground
+  readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
